@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "SignDockCore",
+    defaultLocalization: "en",
     platforms: [.macOS(.v13), .iOS(.v17)],
     products: [.library(name: "SignDockCore", targets: ["SignDockCore"])],
     dependencies: [
@@ -13,7 +14,10 @@ let package = Package(
         .target(name: "SignDockCore", dependencies: [
             .product(name: "ZIPFoundation", package: "ZIPFoundation"),
             .product(name: "RorkSign", package: "rork-sign")
-        ], path: "SignDock", sources: ["Secrets.swift", "IPAWorkspace.swift", "Signing"]),
+        ], path: "SignDock", exclude: ["Assets.xcassets", "Activities", "Automation", "Certificates", "Installation", "Library", "zh-Hans.lproj",
+                                         "Info.plist", "ThirdPartyNotices.txt", "AppleAPI.swift", "DockModel.swift", "DockView.swift",
+                                         "SignDockApp.swift", "SignDockState.swift", "SigningWorkspaceModel.swift", "WorkspaceView.swift"],
+           sources: ["Secrets.swift", "IPAWorkspace.swift", "Signing"]),
         .testTarget(name: "SignDockCoreTests", dependencies: ["SignDockCore", "ZIPFoundation", .product(name: "RorkSign", package: "rork-sign")],
                     path: "Tests/SignDockCoreTests")
     ],

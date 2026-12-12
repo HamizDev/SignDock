@@ -101,6 +101,7 @@ final class SigningWorkspaceModel: ObservableObject {
         let editedVersion = version, editedBuild = build
         let mapping = Dictionary(uniqueKeysWithValues: targets.dropFirst().map { ($0.path, $0.bundle) })
         let jobID = UUID()
+        let progressGate = SigningProgressGate()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SignDock-Job-" + jobID.uuidString, isDirectory: true)
         busy = true; clearResult(); message = ""; progress = 0; phase = "准备签名"; activeJobID = jobID
         await SigningActivityController.endInterruptedActivities()
@@ -126,6 +127,7 @@ final class SigningWorkspaceModel: ObservableObject {
             let request = LocalSigningRequest(inputURL: prepared, outputURL: output, identity: identity,
                                               profiles: profiles, deviceUDID: udid.isEmpty ? nil : udid)
             let signed = try await SigningService.sign(request, progress: { [weak self] update in
+                guard progressGate.accept(update.fraction) else { return }
                 Task { @MainActor in
                     guard let self, self.activeJobID == jobID else { return }
                     self.progress = update.fraction
@@ -177,4 +179,18 @@ final class SigningWorkspaceModel: ObservableObject {
     }
 
     func cancel() { operation?.cancel() }
+}
+
+/// Archives can have thousands of entries. Coalesce worker notifications before
+/// scheduling main-actor work so progress cannot flood the UI task queue.
+private final class SigningProgressGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = Date.distantPast
+    func accept(_ fraction: Double) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let now = Date()
+        guard fraction >= 1 || now.timeIntervalSince(last) >= 0.15 else { return false }
+        last = now
+        return true
+    }
 }

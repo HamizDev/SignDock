@@ -11,12 +11,18 @@ concurrency:
   cancel-in-progress: true
 jobs:
   core-signing:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-15
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: core-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: core-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-
       - run: swift --version
       - name: Exercise local signing with generated certificates and Mach-O fixtures
         run: swift test --filter SigningServiceTests
@@ -27,12 +33,18 @@ jobs:
           path: Package.resolved
           if-no-files-found: ignore
   simulator:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-15
     timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: simulator-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: simulator-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-
       - run: xcodebuild -version
       - name: Validate project and select simulator
         run: |
@@ -63,17 +75,24 @@ jobs:
             SignDock.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           if-no-files-found: ignore
   relay:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s server -p 'test_*.py' -v
   unsigned-ipa:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-15
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: device-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: device-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-
       - name: Build for physical iPhone
         run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
       - name: Package unsigned IPA

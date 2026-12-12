@@ -737,6 +737,7 @@
         "SWIFT_COMPILATION_MODE" = "singlefile";
         "ENABLE_TESTABILITY" = "YES";
         "SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "DEBUG";
+        "ONLY_ACTIVE_ARCH" = "YES";
       };
     };
     "959134B361DD7E21ADEA3164" = {
