@@ -12,20 +12,27 @@ concurrency:
 jobs:
   core-signing:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: .build
-          key: core-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: core-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-
+          key: core-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-${{ github.sha }}
+          restore-keys: core-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-
       - run: swift --version
+      - name: Verify unchanged vendored signing sources
+        working-directory: Vendor/rork-sign
+        run: shasum -a 256 -c SHA256SUMS
+      - name: Resolve native package graph without changing dependency pins
+        run: |
+          swift package resolve
+          python3 scripts/check_resolved_pins.py Package.resolved
       - name: Exercise local signing with generated certificates and Mach-O fixtures
-        run: swift test --filter SigningServiceTests
+        run: swift test --force-resolved-versions --filter SigningServiceTests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -34,18 +41,21 @@ jobs:
           if-no-files-found: ignore
   simulator:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: macos-15
-    timeout-minutes: 35
+    runs-on: xcode-27
+    timeout-minutes: 40
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: DerivedData
-          key: simulator-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: simulator-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-
-      - run: xcodebuild -version
+          key: simulator-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-${{ github.sha }}
+          restore-keys: simulator-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-
+      - name: Verify Liquid Glass SDK
+        run: |
+          xcodebuild -version
+          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = '27.2'
       - name: Validate project and select simulator
         run: |
           set -euo pipefail
@@ -56,12 +66,25 @@ jobs:
           python3 - <<'PY'
           import json, os
           devices = json.load(open('artifacts/devices.json'))['devices']
-          phones = [d for group in devices.values() for d in group if d['name'].startswith('iPhone') and d['isAvailable']]
-          if not phones: raise SystemExit('No iPhone simulator is available')
+          phones = [d for d in devices.get('com.apple.CoreSimulator.SimRuntime.iOS-27-2', []) if d['name'].startswith('iPhone') and d['isAvailable']]
+          if not phones: raise SystemExit('No iOS 27.2 iPhone simulator is available')
+          phones.sort(key=lambda d: (d['name'] != 'iPhone 18 Pro', d['name']))
           with open(os.environ['GITHUB_ENV'], 'a') as output: output.write('SIGNDOCK_SIM_ID=' + phones[0]['udid'] + '\n')
+          print('Visual verification device:', phones[0]['name'], 'iOS 27.2')
           PY
-      - name: Run app, certificate, library and installation tests
-        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -parallel-testing-enabled NO -derivedDataPath DerivedData -resultBundlePath artifacts/SignDockTests.xcresult CODE_SIGNING_ALLOWED=NO test
+          xcrun simctl help ui > artifacts/simctl-ui-help.txt
+      - name: Resolve Xcode graph without changing dependency pins
+        run: |
+          xcodebuild -resolvePackageDependencies -project SignDock.xcodeproj -scheme SignDock -derivedDataPath DerivedData
+          python3 scripts/check_resolved_pins.py SignDock.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: Run app tests and native light/dark navigation verification
+        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData -resultBundlePath artifacts/SignDockTests.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Export UI verification attachments
+        if: always()
+        run: |
+          if test -d artifacts/SignDockTests.xcresult; then
+            xcrun xcresulttool export attachments --path artifacts/SignDockTests.xcresult --output-path artifacts/screenshots
+          fi
       - name: Capture workspace screenshot
         run: |
           set -euo pipefail
@@ -69,7 +92,7 @@ jobs:
           SIGNDOCK_PREVIEW_ID="$(python3 - <<'PY'
           import json, os
           groups = json.load(open('artifacts/devices-after-test.json'))['devices']
-          booted = [d for group in groups.values() for d in group if d['state'] == 'Booted' and 'iPhone' in d['name']]
+          booted = [d for d in groups.get('com.apple.CoreSimulator.SimRuntime.iOS-27-2', []) if d['state'] == 'Booted' and 'iPhone' in d['name']]
           print(booted[0]['udid'] if booted else os.environ['SIGNDOCK_SIM_ID'])
           PY
           )"
@@ -77,6 +100,7 @@ jobs:
           xcrun simctl bootstatus "$SIGNDOCK_PREVIEW_ID" -b
           xcrun simctl install "$SIGNDOCK_PREVIEW_ID" DerivedData/Build/Products/Debug-iphonesimulator/SignDock.app
           xcrun simctl terminate "$SIGNDOCK_PREVIEW_ID" com.hamizdev.signdock || true
+          xcrun simctl ui "$SIGNDOCK_PREVIEW_ID" appearance light
           xcrun simctl launch "$SIGNDOCK_PREVIEW_ID" com.hamizdev.signdock -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
           sleep 2
           xcrun simctl io "$SIGNDOCK_PREVIEW_ID" screenshot artifacts/SignDock-workspace.png
@@ -96,29 +120,35 @@ jobs:
       - run: python3 -m unittest discover -s server -p 'test_*.py' -v
   unsigned-ipa:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: DerivedData
-          key: device-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: device-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.resolved') }}-
+          key: device-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-${{ github.sha }}
+          restore-keys: device-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-
+      - name: Verify SDK and resolve Xcode graph
+        run: |
+          xcodebuild -version
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = '27.2'
+          xcodebuild -resolvePackageDependencies -project SignDock.xcodeproj -scheme SignDock -derivedDataPath DerivedData
+          python3 scripts/check_resolved_pins.py SignDock.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Build for physical iPhone
-        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
           mkdir -p build/Payload
           ditto DerivedData/Build/Products/Release-iphoneos/SignDock.app build/Payload/SignDock.app
           cd build
-          zip -qry SignDock-0.0.1-build3-unsigned.ipa Payload
-          unzip -t SignDock-0.0.1-build3-unsigned.ipa
+          zip -qry SignDock-0.0.1-build4-unsigned.ipa Payload
+          unzip -t SignDock-0.0.1-build4-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: SignDock-0.0.1-build3-unsigned-ipa
-          path: build/SignDock-0.0.1-build3-unsigned.ipa
+          name: SignDock-0.0.1-build4-unsigned-ipa
+          path: build/SignDock-0.0.1-build4-unsigned.ipa
           if-no-files-found: error

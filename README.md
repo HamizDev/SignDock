@@ -28,7 +28,7 @@
 
 ## 开始使用
 
-1. 用 Xcode 16.4 或更新版本打开 `SignDock.xcodeproj`。选择自己的开发团队；主 App 与进度扩展各需要匹配的签名配置。
+1. 用 Xcode 27.2 打开 `SignDock.xcodeproj`。选择自己的开发团队；主 App 与进度扩展各需要匹配的签名配置。新 SDK 用于启用原生 Liquid Glass，最低系统仍为 iOS 17。
 2. 在**证书**页导入 P12 和描述文件，输入密码。可以仅在当前会话使用，或主动选择保存到本机钥匙串。
 3. 在**工作区**导入 IPA，填写元数据，为每个组件匹配 profile。需要自动申请时，先在设置中导入自己的团队 P8 API key 并选择设备。
 4. 点**签名并校验 IPA**。结果保存在**文件**页，可分享给其他安装工具。
@@ -46,7 +46,7 @@ python3 scripts/generate_project.py
 swift test --filter SigningServiceTests
 
 # Xcode：选择可用 iPhone 模拟器并执行 SignDock scheme 的 Test
-xcodebuild -project SignDock.xcodeproj -scheme SignDock -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO test
+xcodebuild -project SignDock.xcodeproj -scheme SignDock -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' -testLanguage zh-Hans -testRegion CN CODE_SIGNING_ALLOWED=NO test
 
 # Linux/macOS：可选安装服务
 python3 -m unittest discover -s server -p 'test_*.py' -v
@@ -64,6 +64,7 @@ GitHub Actions 分别执行 macOS 签名测试、iOS 模拟器测试、安装服
 - 软件源下载只发送普通 HTTPS 请求；服务端提供的 SHA-256 一致不代表发布者可信。
 - 安装功能会在用户确认后上传签好的 IPA（包含公开签名证书/描述文件），不会上传独立 P12、密码或 API 私钥。
 - 源 IPA 最大 2 GB；文件导入展开总量上限 8 GB，签名展开上限 4 GB，单个可执行文件上限 512 MB。含符号链接、损坏结构、加密可执行文件、仅有 DER 权限且不能保留原能力的包会明确拒绝。
-- 当前工具链验证基线为 Xcode 16.4 / iOS 18.5 模拟器；后续系统、真实 Apple 身份、后台限制、快捷指令系统交接、灵动岛和安装信任需要真机验收。
+- Build 4 的工具链为 Xcode 27.2 / iOS 27.2 SDK。界面采用原生液态玻璃底栏、工具栏、菜单、按钮和 sheet；旧系统保留原生回退，大字号、降低透明度和增强对比度使用可读的系统样式。实际执行的验证项目见 [QA](docs/QA.md)。
+- 签名引擎的原始 0.6.6 库源码位于 `Vendor/rork-sign`；仅维护本地构建清单，固定 Apple Swift Crypto 4.5.2，避免新 Swift 工具链选择较旧的 WASI 加密分支。来源与文件 hash 见该目录的 `PROVENANCE.md`。
 
 第三方代码与许可见 [THIRD_PARTY_NOTICES](docs/THIRD_PARTY_NOTICES.md)，应用包中也包含完整通知。

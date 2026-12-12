@@ -32,6 +32,14 @@ struct SourceManagerView: View {
                             Label { Text("Remove", tableName: "Library") } icon: { Image(systemName: "trash") }
                         }
                     }
+                    .confirmationDialog(String(localized: "Remove this source?", table: "Library"), isPresented: removePresented(for: source), titleVisibility: .visible) {
+                        Button(String(localized: "Remove", table: "Library"), role: .destructive) {
+                            pendingDelete = nil
+                            do { try store.remove(source) } catch { message = error.localizedDescription }
+                        }
+                    } message: {
+                        Text("Downloaded IPA files remain in your file library.", tableName: "Library")
+                    }
                 }
             } footer: {
                 Text("Supports AltStore-style IPA sources. Sources supply their own descriptions and checksums; SignDock does not authenticate publishers.", tableName: "Library")
@@ -42,12 +50,15 @@ struct SourceManagerView: View {
                 DownloadStatusView(name: name, progress: store.downloadProgress, cancel: store.cancelDownload)
             }
         }
+        .accessibilityIdentifier("screen.sources")
         .navigationTitle(Text("Sources", tableName: "Library"))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { adding = true } label: {
                     Label { Text("Add source", tableName: "Library") } icon: { Image(systemName: "plus") }
-                }.disabled(store.adding)
+                }
+                .disabled(store.adding)
+                .accessibilityIdentifier("action.add-source")
             }
         }
         .sheet(isPresented: $adding) {
@@ -56,10 +67,12 @@ struct SourceManagerView: View {
                     Section {
                         TextField("https://example.com/apps.json", text: $url)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        if store.adding { ProgressView() }
+                            .accessibilityLabel(Text("Source URL", tableName: "Library"))
+                        if store.adding { ProgressView { Text("Adding source…", tableName: "Library") } }
                         if !message.isEmpty { Text(message).foregroundStyle(.red) }
                     } footer: { Text("Only this source's catalog is fetched when you add it. IPA downloads start when you choose a version.", tableName: "Library") }
                 }
+                .accessibilityIdentifier("screen.add-source")
                 .navigationTitle(Text("Add source", tableName: "Library"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -78,13 +91,14 @@ struct SourceManagerView: View {
                 }
                 .interactiveDismissDisabled(store.adding)
             }
+            .dockSheetPresentation(compact: true)
         }
-        .confirmationDialog(String(localized: "Remove this source?", table: "Library"), isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
-            Button(String(localized: "Remove", table: "Library"), role: .destructive) {
-                if let source = pendingDelete { do { try store.remove(source) } catch { message = error.localizedDescription } }
-                pendingDelete = nil
-            }
-        } message: { Text("Downloaded IPA files remain in your file library.", tableName: "Library") }
+    }
+
+    private func removePresented(for source: SourceRecord) -> Binding<Bool> {
+        Binding(get: { pendingDelete?.id == source.id }, set: { presented in
+            if !presented, pendingDelete?.id == source.id { pendingDelete = nil }
+        })
     }
 }
 
@@ -102,15 +116,11 @@ private struct SourceDetailView: View {
                 List {
                     Section {
                         Text(source.name).font(.title2.bold())
-                        Text(SourceURLPolicy.display(source.url)).font(.caption).textSelection(.enabled)
+                        DockDetailValue(title: String(localized: "Source URL", table: "Library"), value: SourceURLPolicy.display(source.url))
                         LabeledContent { Text(source.refreshedAt, format: .dateTime.month().day().hour().minute()) } label: { Text("Last refreshed", tableName: "Library") }
-                        Button {
-                            message = ""
-                            Task { do { try await store.refresh(source) } catch { message = error.localizedDescription } }
-                        } label: {
-                            Label { Text("Refresh source", tableName: "Library") } icon: { Image(systemName: "arrow.clockwise") }
-                        }.disabled(store.refreshingIDs.contains(sourceID))
-                        if store.refreshingIDs.contains(sourceID) { ProgressView() }
+                        if store.refreshingIDs.contains(sourceID) {
+                            ProgressView { Text("Refreshing source…", tableName: "Library") }
+                        }
                         if !message.isEmpty { Text(message).foregroundStyle(.red) }
                     }
                     Section {
@@ -126,6 +136,17 @@ private struct SourceDetailView: View {
                             }
                         }
                     } header: { Text("Applications", tableName: "Library") }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            message = ""
+                            Task { do { try await store.refresh(source) } catch { message = error.localizedDescription } }
+                        } label: {
+                            Label { Text("Refresh source", tableName: "Library") } icon: { Image(systemName: "arrow.clockwise") }
+                        }
+                        .disabled(store.refreshingIDs.contains(sourceID))
+                    }
                 }
             } else {
                 ContentUnavailableView { Label { Text("Source removed", tableName: "Library") } icon: { Image(systemName: "square.stack.3d.up") } }
@@ -191,7 +212,9 @@ private struct SourceApplicationView: View {
                                     }
                                 } label: {
                                     Label { Text("Download and import", tableName: "Library") } icon: { Image(systemName: "arrow.down.circle") }
-                                }.disabled(store.downloadingName != nil)
+                                }
+                                .dockActionStyle(.secondary)
+                                .disabled(store.downloadingName != nil)
                             }.padding(.vertical, 5)
                         }
                     } header: { Text("Versions", tableName: "Library") }
@@ -213,9 +236,16 @@ private struct DownloadStatusView: View {
     var body: some View {
         Section {
             Text(name).font(.headline)
-            if let fraction = progress?.fraction { ProgressView(value: fraction) } else { ProgressView() }
+            if let fraction = progress?.fraction {
+                ProgressView(value: fraction)
+                    .accessibilityLabel(Text("Downloading \(name)", tableName: "Library"))
+            } else {
+                ProgressView()
+                    .accessibilityLabel(Text("Downloading \(name)", tableName: "Library"))
+            }
             if let progress { Text(ByteCountFormatter.string(fromByteCount: progress.received, countStyle: .file)).font(.caption).foregroundStyle(.secondary) }
             Button(String(localized: "Cancel download", table: "Library"), role: .cancel, action: cancel)
+                .dockActionStyle(.secondary)
         } header: { Text("Downloading", tableName: "Library") }
     }
 }

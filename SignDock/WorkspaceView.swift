@@ -14,14 +14,23 @@ struct WorkspaceView: View {
                 HStack(spacing: 14) {
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 34)).foregroundStyle(.indigo)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("SignDock").font(.title2.bold())
                         Text("本地签名，井然有序。")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }.padding(.vertical, 8)
-                Button { importing = true } label: { Label("导入 IPA", systemImage: "square.and.arrow.down") }
-                    .disabled(workspace.busy || workspace.isAutomating)
+            }
+            Section {
+                Button { importing = true } label: {
+                    Label("导入 IPA", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
+                }
+                .dockActionStyle(.primary)
+                .disabled(workspace.busy || workspace.isAutomating)
+                .accessibilityIdentifier("workspace.import-ipa")
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             }
             if let info = workspace.info {
                 metadata(info).disabled(workspace.busy || workspace.isAutomating)
@@ -30,17 +39,25 @@ struct WorkspaceView: View {
                 Section("处理") {
                     if workspace.busy {
                         ProgressView(value: workspace.progress) { Text(workspace.phase.isEmpty ? "正在处理…" : workspace.phase) }
-                        if workspace.canCancel { Button("取消签名", role: .cancel) { workspace.cancel() } }
+                        if workspace.canCancel {
+                            Button("取消签名", role: .cancel) { workspace.cancel() }.dockActionStyle(.secondary)
+                        }
                     } else {
-                        Button {
-                            Task {
-                                do { _ = try await workspace.sign(certificates: certificates, library: library) }
-                                catch { workspace.message = error.localizedDescription }
+                        DockGlassGroup {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Button {
+                                    Task {
+                                        do { _ = try await workspace.sign(certificates: certificates, library: library) }
+                                        catch { workspace.message = error.localizedDescription }
+                                    }
+                                } label: { Label("签名并校验 IPA", systemImage: "signature") }
+                                .dockActionStyle(.primary)
+                                .disabled(certificates.selectedIdentityID == nil || workspace.isAutomating)
+                                Button("只保存编辑后的 IPA") { Task { await workspace.exportEdited(library: library) } }
+                                    .dockActionStyle(.secondary).disabled(workspace.isAutomating)
                             }
-                        } label: { Label("签名并校验 IPA", systemImage: "signature") }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(certificates.selectedIdentityID == nil || workspace.isAutomating)
-                        Button("只保存编辑后的 IPA") { Task { await workspace.exportEdited(library: library) } }.disabled(workspace.isAutomating)
+                            .padding(.vertical, 4)
+                        }
                         Text("所有操作都生成新文件。只编辑的 IPA 需要签名后才能安装。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -67,6 +84,7 @@ struct WorkspaceView: View {
                 Section { Text(workspace.message).font(.footnote).textSelection(.enabled) }
             }
         }
+        .accessibilityIdentifier("screen.workspace")
         .navigationTitle("工作区")
         .onChange(of: workspace.name) { invalidate() }
         .onChange(of: workspace.bundle) { invalidate() }
@@ -88,7 +106,7 @@ struct WorkspaceView: View {
 
     private func metadata(_ info: IPAInfo) -> some View {
         Section("App 信息") {
-            LabeledContent("原文件", value: info.filename)
+            DockDetailValue(title: "原文件", value: info.filename)
             LabeledContent("大小", value: ByteCountFormatter.string(fromByteCount: info.size, countStyle: .file))
             TextField("显示名称", text: $workspace.name)
             TextField("Bundle ID", text: $workspace.bundle)
@@ -98,6 +116,7 @@ struct WorkspaceView: View {
             Text("版本和构建号同步到内嵌组件。更改 Bundle ID 可能影响原 App 的推送、共享容器和钥匙串，需要匹配的描述文件。")
                 .font(.caption).foregroundStyle(.secondary)
             Button("为主 App 准备描述文件") { onProvision(workspace.bundle) }
+                .dockActionStyle(.secondary)
         }
     }
 
@@ -168,11 +187,17 @@ private struct SigningResultSection: View {
         Section(item.kind == .signed ? "签名结果" : "编辑结果") {
             if let file = try? library.fileURL(for: item) {
                 Label(item.fileName, systemImage: item.kind == .signed ? "checkmark.seal" : "doc.zipper")
-                ShareLink(item: file) { Label("分享 IPA", systemImage: "square.and.arrow.up") }
-                if item.kind == .signed {
-                    NavigationLink { InstallView(file: file, info: info, hash: item.sha256) } label: {
-                        Label("安装到手机", systemImage: "iphone.and.arrow.forward")
+                DockGlassGroup {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if item.kind == .signed {
+                            NavigationLink { InstallView(file: file, info: info, hash: item.sha256) } label: {
+                                Label("安装到手机", systemImage: "iphone.and.arrow.forward")
+                            }.dockActionStyle(.primary)
+                        }
+                        ShareLink(item: file) { Label("分享 IPA", systemImage: "square.and.arrow.up") }
+                            .dockActionStyle(.secondary)
                     }
+                    .padding(.vertical, 4)
                 }
             } else { Text("文件已移动或删除，请在文件库中检查。") }
         }

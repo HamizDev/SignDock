@@ -33,27 +33,19 @@ struct DockView: View {
     }
 
     var body: some View {
-        TabView(selection: $state.selection) {
-            NavigationStack {
-                WorkspaceView(workspace: state.workspace, certificates: certificates, library: state.library, onProvision: state.provision)
-            }.tabItem { Label("工作区", systemImage: "signature") }.tag(0)
-            NavigationStack {
-                IPAFileManagerView(store: state.library) { url in Task { await state.open(url) } }
-            }.tabItem { Label("文件", systemImage: "folder") }.tag(1)
-            NavigationStack { CertificatesView(store: certificates, credentials: model.credentials) }
-                .tabItem { Label("证书", systemImage: "checkmark.seal") }.tag(2)
-            NavigationStack {
-                SourceManagerView(store: state.sources, library: state.library) { url in Task { await state.open(url) } }
-            }.tabItem { Label("软件源", systemImage: "square.stack.3d.up") }.tag(3)
-            NavigationStack { settings }
-                .tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
-        }
+        navigation
         .tint(.indigo)
         .sheet(isPresented: $state.showProvisioning) {
             NavigationStack {
                 provisioning
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { state.showProvisioning = false } } }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button { state.showProvisioning = false } label: { Label("关闭", systemImage: "xmark") }
+                                .labelStyle(.iconOnly)
+                        }
+                    }
             }
+            .dockSheetPresentation()
         }
         .onChange(of: certificates.selectedIdentityID) { state.syncIdentity() }
         .onChange(of: model.result?.uuid) { saveGeneratedProfile() }
@@ -82,6 +74,48 @@ struct DockView: View {
         } message: { Text(localError) }
     }
 
+    @ViewBuilder
+    private var navigation: some View {
+        if #available(iOS 18.0, *) {
+            TabView(selection: $state.selection) {
+                Tab("工作区", systemImage: "signature", value: 0) { workspacePage }
+                Tab("文件", systemImage: "folder", value: 1) { filesPage }
+                Tab("证书", systemImage: "checkmark.seal", value: 2) { certificatesPage }
+                Tab("软件源", systemImage: "square.stack.3d.up", value: 3) { sourcesPage }
+                Tab("设置", systemImage: "gearshape", value: 4) { settingsPage }
+            }
+            .tabViewStyle(.sidebarAdaptable)
+        } else {
+            TabView(selection: $state.selection) {
+                workspacePage.tabItem { Label("工作区", systemImage: "signature") }.tag(0)
+                filesPage.tabItem { Label("文件", systemImage: "folder") }.tag(1)
+                certificatesPage.tabItem { Label("证书", systemImage: "checkmark.seal") }.tag(2)
+                sourcesPage.tabItem { Label("软件源", systemImage: "square.stack.3d.up") }.tag(3)
+                settingsPage.tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
+            }
+        }
+    }
+
+    private var workspacePage: some View {
+        NavigationStack {
+            WorkspaceView(workspace: state.workspace, certificates: certificates, library: state.library, onProvision: state.provision)
+        }
+    }
+
+    private var filesPage: some View {
+        NavigationStack { IPAFileManagerView(store: state.library) { url in Task { await state.open(url) } } }
+    }
+
+    private var certificatesPage: some View {
+        NavigationStack { CertificatesView(store: certificates, credentials: model.credentials) }
+    }
+
+    private var sourcesPage: some View {
+        NavigationStack { SourceManagerView(store: state.sources, library: state.library) { url in Task { await state.open(url) } } }
+    }
+
+    private var settingsPage: some View { NavigationStack { settings } }
+
     private func saveGeneratedProfile() {
         guard let data = model.resultData, let metadata = model.result,
               !certificates.profiles.contains(where: { $0.id == metadata.uuid }) else { return }
@@ -102,14 +136,24 @@ struct DockView: View {
                 Label(model.credentials == nil ? "未配置" : "已保存在本机钥匙串", systemImage: "key")
                 TextField("Key ID", text: $keyID).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Issuer ID", text: $issuerID).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button(pem.isEmpty ? "导入 .p8" : "P8 已选择") { importingKey = true }
-                Button("保存密钥") {
-                    if model.saveCredentials(.init(keyID: keyID.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                   issuerID: issuerID.trimmingCharacters(in: .whitespacesAndNewlines), pem: pem)) {
-                        pem = ""; keyID = ""; issuerID = ""
+                DockGlassGroup {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Button(pem.isEmpty ? "导入 .p8" : "P8 已选择") { importingKey = true }
+                            .dockActionStyle(.secondary)
+                        Button("保存密钥") {
+                            if model.saveCredentials(.init(keyID: keyID.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                           issuerID: issuerID.trimmingCharacters(in: .whitespacesAndNewlines), pem: pem)) {
+                                pem = ""; keyID = ""; issuerID = ""
+                            }
+                        }
+                        .dockActionStyle(.primary)
+                        .disabled(pem.isEmpty || keyID.isEmpty || issuerID.isEmpty)
+                        Button("测试连接并匹配当前证书") { state.syncIdentity(); Task { await model.refresh() } }
+                            .dockActionStyle(.secondary)
+                            .disabled(model.credentials == nil)
                     }
-                }.disabled(pem.isEmpty || keyID.isEmpty || issuerID.isEmpty)
-                Button("测试连接并匹配当前证书") { state.syncIdentity(); Task { await model.refresh() } }.disabled(model.credentials == nil)
+                    .padding(.vertical, 4)
+                }
                 Link("管理团队 API 密钥", destination: URL(string: "https://appstoreconnect.apple.com/access/integrations/api")!)
                 if model.credentials != nil { Button("移除本地 API 密钥", role: .destructive) { model.forgetCredentials() } }
             }
@@ -124,7 +168,8 @@ struct DockView: View {
         Form {
             Section("Apple 证书与设备") {
                 if let selected = certificates.selectedIdentity { LabeledContent("当前本地证书", value: selected.name) }
-                Button("刷新账号资源") { state.syncIdentity(); Task { await model.refresh() } }.disabled(model.credentials == nil)
+                Button("刷新账号资源") { state.syncIdentity(); Task { await model.refresh() } }
+                    .dockActionStyle(.secondary).disabled(model.credentials == nil)
                 if let cert = model.remoteCert {
                     Label("已精确匹配当前证书", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
                     Text(cert.title)
@@ -137,7 +182,7 @@ struct DockView: View {
                     }.onChange(of: model.selectedDevice) { model.plan = nil }
                     Button("将此设备用于签名检查") {
                         state.workspace.deviceUDID = model.devices.first { $0.id == model.selectedDevice }?.attributes.udid ?? ""
-                    }.disabled(model.selectedDevice.isEmpty)
+                    }.dockActionStyle(.primary).disabled(model.selectedDevice.isEmpty)
                 }
             }
             status
@@ -152,37 +197,40 @@ struct DockView: View {
                 NavigationLink { account } label: { Label("Apple API 账号", systemImage: "person.crop.circle") }
                 NavigationLink { resources } label: { Label("证书匹配与设备", systemImage: "iphone") }
                 Button("预览描述文件操作") { Task { await model.preview() } }
+                    .dockActionStyle(.secondary)
                     .disabled(model.busy || model.remoteCert == nil || model.selectedDevice.isEmpty || model.bundle.isEmpty)
                 Text("按此组件的 Bundle ID 复用或申请描述文件。申请前先核对目标、设备和证书；现有 App Groups、iCloud 等能力仍需在开发者后台正确配置。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let plan = model.plan {
                 Section("操作预览") {
-                    LabeledContent("Bundle ID", value: plan.bundle)
+                    DockDetailValue(title: "Bundle ID", value: plan.bundle, monospaced: true)
                     LabeledContent("证书", value: plan.certificate.title)
                     LabeledContent("设备", value: plan.device.title)
                     LabeledContent("类型", value: plan.kind.title)
                     Text(plan.summary)
-                    Button(plan.reusable == nil ? "确认并创建" : "复用描述文件") { confirming = true }.buttonStyle(.borderedProminent)
+                    Button(plan.reusable == nil ? "确认并创建" : "复用描述文件") { confirming = true }
+                        .dockActionStyle(.primary)
+                        .confirmationDialog("执行以上 Apple 账号操作？", isPresented: $confirming, titleVisibility: .visible) {
+                            Button("继续") { Task { await model.apply() } }
+                            Button("取消", role: .cancel) {}
+                        } message: { Text(plan.summary) }
                 }
             }
             if let metadata = model.result, let data = model.resultData {
                 Section("最近生成的描述文件") {
                     Text(metadata.name).font(.headline)
-                    Text(metadata.applicationID).font(.caption.monospaced())
+                    DockDetailValue(title: "App ID", value: metadata.applicationID, monospaced: true)
                     Text("已同步到本机描述文件库，可返回工作区选择。")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("导出描述文件") { document = ProfileDocument(data: data); exporting = true }
+                        .dockActionStyle(.primary)
                 }
             }
             status
         }
         .navigationTitle("自动描述文件")
         .disabled(model.busy)
-        .confirmationDialog("执行以上 Apple 账号操作？", isPresented: $confirming, titleVisibility: .visible) {
-            Button("继续") { Task { await model.apply() } }
-            Button("取消", role: .cancel) {}
-        } message: { Text(model.plan?.summary ?? "") }
     }
 
     private var settings: some View {
@@ -192,6 +240,7 @@ struct DockView: View {
                 NavigationLink { resources } label: { Label("账号资源", systemImage: "rectangle.stack") }
                 NavigationLink { provisioning } label: { Label("自动描述文件", systemImage: "doc.badge.gearshape") }
                 NavigationLink { InstallSettingsView() } label: { Label("HTTPS 安装服务", systemImage: "arrow.down.app") }
+                    .accessibilityIdentifier("settings.install-service")
             }
             Section("自动化与进度") {
                 Toggle("锁屏与灵动岛签名进度", isOn: $liveActivities)
@@ -199,7 +248,7 @@ struct DockView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("关于") {
-                LabeledContent("版本", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "3") + ")")
+                LabeledContent("版本", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "4") + ")")
                 Text("签名身份和账号密钥保存在本机钥匙串。软件源只在添加或下载时访问；安装服务只接收你确认上传的 IPA。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Link("项目与第三方开源许可", destination: URL(string: "https://github.com/HamizDev/SignDock/blob/feat/0.0.1-provisioning/docs/THIRD_PARTY_NOTICES.md")!)
@@ -207,6 +256,8 @@ struct DockView: View {
             if !model.logs.isEmpty {
                 Section("账号操作记录") { Text(model.logs.joined(separator: "\n\n")).font(.caption).textSelection(.enabled) }
             }
-        }.navigationTitle("设置")
+        }
+        .accessibilityIdentifier("screen.settings")
+        .navigationTitle("设置")
     }
 }

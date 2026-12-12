@@ -1,24 +1,5 @@
 {
-  "originHash" : "102ac5828ccc91123c9c9c883faa4f05e3e2cb869d34f4ddbfeda396ba83e26c",
   "pins" : [
-    {
-      "identity" : "rork-sign",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/rorkai/rork-sign.git",
-      "state" : {
-        "revision" : "3afffc807c7d4174e5da6d6a2bb217909d89cf1e",
-        "version" : "0.6.6"
-      }
-    },
-    {
-      "identity" : "swift-argument-parser",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-argument-parser.git",
-      "state" : {
-        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
-        "version" : "1.8.2"
-      }
-    },
     {
       "identity" : "swift-asn1",
       "kind" : "remoteSourceControl",

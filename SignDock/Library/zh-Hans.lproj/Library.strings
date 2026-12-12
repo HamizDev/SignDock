@@ -105,3 +105,7 @@
 "The IPA expands beyond the 8 GB limit." = "IPA 解压后超过 8 GB 上限。";
 "An IPA entry exceeds its declared size." = "IPA 内的文件超过了声明的大小。";
 "An IPA entry failed its CRC integrity check." = "IPA 内的文件未通过 CRC 完整性校验。";
+"Source URL" = "软件源地址";
+"Adding source…" = "正在添加软件源…";
+"Refreshing source…" = "正在刷新软件源…";
+"Downloading %@" = "正在下载 %@";

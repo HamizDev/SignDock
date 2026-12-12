@@ -14,49 +14,96 @@ struct InstallView: View {
     var body: some View {
         Form {
             Section("安装到手机") {
-                Text(info.name).font(.headline)
-                Text(info.bundle).font(.caption.monospaced())
+                Text(info.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+                DockDetailValue(title: "Bundle ID", value: info.bundle, monospaced: true)
                 Text("系统会再次验证签名、描述文件和设备资格。安装结果请在桌面确认。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("HTTPS 安装服务") {
-                if let configuration { LabeledContent("上传目的地", value: configuration.baseURL) }
-                Button("配置我的安装服务") { showSettings = true }.disabled(operation != nil)
+                if let configuration { DockDetailValue(title: "上传目的地", value: configuration.baseURL, monospaced: true) }
+                Button { showSettings = true } label: {
+                    Label("配置我的安装服务", systemImage: "server.rack")
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .dockActionStyle()
+                .disabled(operation != nil)
+                .accessibilityIdentifier("install.configure-service")
                 Text("只上传此签名 IPA；不会上传 P12、密码或 API 私钥。安装包内包含签名所需的公开证书和描述文件。链接默认 15 分钟后失效。")
                     .font(.caption).foregroundStyle(.secondary)
-                if operation == nil {
-                    Button("上传并准备安装") { confirming = true }.disabled(configuration == nil)
-                } else {
-                    ProgressView("正在上传安装包…")
-                    Button("取消上传", role: .cancel) { operation?.cancel() }
-                }
+                if operation != nil { ProgressView("正在上传安装包…") }
                 if let ticket {
-                    LabeledContent("链接有效期", value: ticket.expiresAt.formatted(date: .omitted, time: .shortened))
-                    Button("交给 iOS 安装") {
-                        guard let url = ticket.installationURL, ticket.expiresAt > Date() else {
-                            message = "安装链接已过期，请重新上传。"; return
+                    DockDetailValue(title: "链接有效期", value: ticket.expiresAt.formatted(date: .omitted, time: .shortened))
+                }
+                DockGlassGroup(spacing: 12) {
+                    VStack(spacing: 12) {
+                        if operation == nil {
+                            Button { confirming = true } label: {
+                                Label("上传并准备安装", systemImage: "arrow.up.doc")
+                                    .frame(maxWidth: .infinity)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .dockActionStyle(ticket == nil ? .primary : .secondary)
+                            .disabled(configuration == nil)
+                            .accessibilityIdentifier("install.upload")
+                            .confirmationDialog("上传到你的 HTTPS 安装服务？", isPresented: $confirming, titleVisibility: .visible) {
+                                Button("上传此 IPA") { upload() }
+                                Button("取消", role: .cancel) {}
+                            } message: { Text(configuration?.baseURL ?? "") }
+                        } else {
+                            Button(role: .cancel) { operation?.cancel() } label: {
+                                Label("取消上传", systemImage: "xmark.circle")
+                                    .frame(maxWidth: .infinity)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .dockActionStyle()
+                            .accessibilityIdentifier("install.cancel-upload")
                         }
-                        UIApplication.shared.open(url) { accepted in
-                            message = accepted ? "已交给系统安装，请回到桌面查看进度。" : "系统未接受安装请求。可导出 IPA，用已有安装工具安装。"
+                        if let ticket {
+                            Button {
+                                guard let url = ticket.installationURL, ticket.expiresAt > Date() else {
+                                    message = "安装链接已过期，请重新上传。"; return
+                                }
+                                UIApplication.shared.open(url) { accepted in
+                                    message = accepted ? "已交给系统安装，请回到桌面查看进度。" : "系统未接受安装请求。可导出 IPA，用已有安装工具安装。"
+                                }
+                            } label: {
+                                Label("交给 iOS 安装", systemImage: "arrow.down.app")
+                                    .frame(maxWidth: .infinity)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .dockActionStyle(.primary)
+                            .accessibilityIdentifier("install.open-system-installer")
+                            Button(role: .destructive) { remove() } label: {
+                                Label("立即删除服务器安装包", systemImage: "trash")
+                                    .frame(maxWidth: .infinity)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .dockActionStyle()
+                            .disabled(operation != nil)
+                            .accessibilityIdentifier("install.delete-server-package")
                         }
-                    }.buttonStyle(.borderedProminent)
-                    Button("立即删除服务器安装包", role: .destructive) { remove() }.disabled(operation != nil)
+                    }
                 }
             }
             Section {
-                ShareLink(item: file) { Label("导出签名 IPA", systemImage: "square.and.arrow.up") }
+                ShareLink(item: file) {
+                    Label("导出签名 IPA", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .dockActionStyle()
+                .accessibilityIdentifier("install.export-ipa")
                 if !message.isEmpty { Text(message).font(.footnote) }
             }
         }
         .navigationTitle("安装")
+        .accessibilityIdentifier("screen.install")
         .task { reload() }
         .sheet(isPresented: $showSettings, onDismiss: reload) {
             NavigationStack { InstallSettingsView() }
+                .dockSheetPresentation()
         }
-        .confirmationDialog("上传到你的 HTTPS 安装服务？", isPresented: $confirming, titleVisibility: .visible) {
-            Button("上传此 IPA") { upload() }
-            Button("取消", role: .cancel) {}
-        } message: { Text(configuration?.baseURL ?? "") }
         .onDisappear { operation?.cancel() }
     }
 
@@ -109,27 +156,53 @@ struct InstallSettingsView: View {
             Section("你的 HTTPS 安装服务") {
                 TextField("https://install.example.com", text: $base)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityLabel("安装服务地址")
+                    .accessibilityIdentifier("install-settings.base-url")
                 SecureField("服务访问令牌", text: $token)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("install-settings.access-token")
+                Button(role: .destructive) {
+                    do { try Vault.remove("installation.relay"); base = ""; token = ""; dismiss() }
+                    catch { message = error.localizedDescription }
+                } label: {
+                    Label("移除安装服务配置", systemImage: "trash")
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .dockActionStyle()
+                .accessibilityIdentifier("install-settings.remove")
+            }
+            Section {
+                Text("随项目提供自部署服务。需要能被 iPhone 访问且证书受信任的 HTTPS 域名。个人开发者使用匹配设备的开发或 Ad Hoc 描述文件；系统仍会验证安装资格。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Link(destination: URL(string: "https://github.com/HamizDev/SignDock/blob/feat/0.0.1-provisioning/server/README.md")!) {
+                    Label("查看部署说明", systemImage: "book")
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .dockActionStyle()
+                .accessibilityIdentifier("install-settings.deployment-guide")
+                if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.orange) }
+            }
+        }
+        .navigationTitle("安装服务")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("screen.install-settings")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("关闭") { dismiss() }
+                    .accessibilityIdentifier("install-settings.close")
+            }
+            ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
                     do {
                         try InstallService.saveConfiguration(.init(baseURL: base, token: token))
                         token = ""; dismiss()
                     } catch { message = error.localizedDescription }
                 }
-                Button("移除安装服务配置", role: .destructive) {
-                    do { try Vault.remove("installation.relay"); base = ""; token = ""; dismiss() }
-                    catch { message = error.localizedDescription }
-                }
+                .accessibilityIdentifier("install-settings.save")
             }
-            Section {
-                Text("随项目提供自部署服务。需要能被 iPhone 访问且证书受信任的 HTTPS 域名。个人开发者使用匹配设备的开发或 Ad Hoc 描述文件；系统仍会验证安装资格。")
-                Link("查看部署说明", destination: URL(string: "https://github.com/HamizDev/SignDock/blob/feat/0.0.1-provisioning/server/README.md")!)
-                if !message.isEmpty { Text(message).foregroundStyle(.orange) }
-            }.font(.footnote)
         }
-        .navigationTitle("安装服务")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
         .task {
             do {
                 if let saved = try InstallService.loadConfiguration() { base = saved.baseURL; token = saved.token }
