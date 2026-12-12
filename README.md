@@ -7,6 +7,8 @@
 - 版本：**0.0.1**，构建号独立递增
 - 原生 SwiftUI；P12 / API 私钥保存在设备钥匙串；IPA 签名在本机执行
 
+Build 5 的主导航依次为**工作区、文件、证书、设置**。在 iOS 27 的 iPhone 上，最右侧的独立按钮直接打开**软件源**，可添加或浏览已订阅的源。文件搜索和单个软件源内的应用搜索各自独立。iPad 使用系统自适应导航。
+
 ## 0.0.1 的功能
 
 | 功能 | 实现范围 |
@@ -54,7 +56,9 @@ python3 -m unittest discover -s server -p 'test_*.py' -v
 
 GitHub Actions 分别执行 macOS 签名测试、iOS 模拟器测试、安装服务测试和 iPhone Release 构建。构建产物为**未签名 IPA**，需要用自己的开发者身份为主 App 和 `com.hamizdev.signdock.progress` 扩展签名后安装。
 
-Debug 模拟器构建使用 Xcode 原生 ad-hoc 签名及 `scripts/Simulator.entitlements` 中的本应用 Keychain 命名空间，以便真实执行钥匙串往返和证书页面测试；这些配置仅适用于 `iphonesimulator`，不为真机声明开发者授权。UI 验证先执行 `build-for-testing`，再将目标模拟器的 UDID 设为 `SIGNDOCK_SIM_ID`，分别运行 `bash scripts/run_ui_verification.sh light`、`dark`、`accessibility`。脚本通过公共 `simctl ui` 设置并读回系统外观和字号，每个场景独立启动测试；降低透明度通过真实“设置”开关启用并读取 UIKit 状态。截图保留在各场景的 xcresult 中，具体命令见构建 workflow。
+Debug 模拟器构建使用 Xcode 原生 ad-hoc 签名及 `scripts/Simulator.entitlements` 中的应用钥匙串命名空间，便于测试证书导入与钥匙串读写。这些配置仅适用于 `iphonesimulator`，真机需单独签名。
+
+执行 `build-for-testing` 后，将目标模拟器 UDID 设为 `SIGNDOCK_SIM_ID`。在 iPhone 模拟器上分别以 `light`、`dark` 和 `accessibility` 为参数运行 `bash scripts/run_ui_verification.sh`。iPad 使用 `tablet` 场景。脚本通过 `simctl ui` 设置并读回外观、字号和增强对比度。降低透明度需要在系统设置中切换，由 UIKit 读回。每个场景独立启动 XCTest，截图保存在对应的 xcresult 中。完整命令见[构建工作流](.github/workflows/build.yml)。
 
 测试使用临时生成的自签材料，独立检查 CMS、资源封印、组件 profile 和错误输入；不会使用用户证书，不代表 Apple 安装授权。当前精确验证状态、未覆盖的真机项目见 [QA](docs/QA.md)。
 
@@ -66,7 +70,7 @@ Debug 模拟器构建使用 Xcode 原生 ad-hoc 签名及 `scripts/Simulator.ent
 - 软件源下载只发送普通 HTTPS 请求；服务端提供的 SHA-256 一致不代表发布者可信。
 - 安装功能会在用户确认后上传签好的 IPA（包含公开签名证书/描述文件），不会上传独立 P12、密码或 API 私钥。
 - 源 IPA 最大 2 GB；文件导入展开总量上限 8 GB，签名展开上限 4 GB，单个可执行文件上限 512 MB。含符号链接、损坏结构、加密可执行文件、仅有 DER 权限且不能保留原能力的包会明确拒绝。
-- Build 4 的工具链为 Xcode 27.2 / iOS 27.2 SDK。界面采用原生液态玻璃底栏、工具栏、菜单、按钮和 sheet；旧系统保留原生回退，大字号、降低透明度和增强对比度使用可读的系统样式。实际执行的验证项目见 [QA](docs/QA.md)。
+- 工具链为 Xcode 27.2 / iOS 27.2 SDK。界面采用原生液态玻璃底栏、工具栏、菜单、按钮和 sheet。旧系统保留原生回退，大字号、降低透明度和增强对比度使用可读的系统样式。[验证记录](docs/QA.md)列出了已执行的测试，[后续安排](docs/ROADMAP.md)区分了真机验证和功能建议。
 - 签名引擎的原始 0.6.6 库源码位于 `Vendor/rork-sign`；仅维护本地构建清单，固定 Apple Swift Crypto 4.5.2，避免新 Swift 工具链选择较旧的 WASI 加密分支。来源与文件 hash 见该目录的 `PROVENANCE.md`。
 
 第三方代码与许可见 [THIRD_PARTY_NOTICES](docs/THIRD_PARTY_NOTICES.md)，应用包中也包含完整通知。
