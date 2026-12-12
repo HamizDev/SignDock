@@ -3,6 +3,40 @@ import Security
 @testable import SignDock
 
 final class CertificateRulesTests: XCTestCase {
+    func testCapabilitiesPreserveUnknownKeysTypesAndSearchableValues() throws {
+        let extra: [String: Any] = [
+            "aps-environment": "production", "get-task-allow": false,
+            "com.apple.security.application-groups": ["group.test.one", "group.test.two"],
+            "keychain-access-groups": ["TESTTEAM01.*"],
+            "example.unknown": ["nested": 42], "example.number": 1, "example.blob": Data([42])
+        ]
+        let metadata = try ProfileMetadata(CertificateFixture.profile(bundle: "com.example.app", extra: extra))
+        let entries = CertificateCapability.entries(metadata)
+        XCTAssertEqual(Set(entries.map(\.id)), Set(extra.keys).union(["application-identifier"]))
+        XCTAssertEqual(entries.first { $0.id == "get-task-allow" }?.flag, false)
+        XCTAssertNil(entries.first { $0.id == "example.number" }?.flag)
+        XCTAssertEqual(entries.first { $0.id == "example.number" }?.value, "1")
+        XCTAssertTrue(entries.contains { $0.id == "example.blob" && $0.matches("Kg==") })
+        XCTAssertTrue(entries.contains { $0.id == "example.unknown" && $0.matches("nested") && $0.matches("42") })
+        XCTAssertTrue(entries.contains { $0.matches("GROUP.TEST.TWO") && $0.matches("group.test.one") })
+        XCTAssertTrue(entries.contains { $0.matches("keychain-access-groups") && $0.matches("TESTTEAM01.*") })
+        XCTAssertTrue(entries.contains { !$0.detail.isEmpty && $0.matches("production") })
+    }
+
+    func testCapabilitiesAreScopedToDistinctProfilesWithTheExactLeaf() throws {
+        var cert = CertificateFixture.record
+        cert.chainDER = [cert.certificateDER, Data([8]), Data([8])]
+        XCTAssertEqual(cert.importedChain, [cert.certificateDER, Data([8])])
+        let current = try StoredProfile(data: CertificateFixture.profile(bundle: "com.example.app", id: "current",
+            extra: ["aps-environment": "development"]))
+        let past = try StoredProfile(data: CertificateFixture.profile(bundle: "com.example.app", expiry: Date().addingTimeInterval(-1_000), id: "past"))
+        let other = try StoredProfile(data: CertificateFixture.profile(bundle: "com.example.app", certificate: Data([8]), id: "other"))
+        let linked = cert.linkedProfiles(in: [past, other, current])
+        XCTAssertEqual(linked.map(\.id), ["current", "past"])
+        XCTAssertTrue(try ProfileMetadata(current.data).entitlementKeys.contains("aps-environment"))
+        XCTAssertFalse(try ProfileMetadata(past.data).entitlementKeys.contains("aps-environment"))
+    }
+
     func testRealVaultRoundTripUsesHostKeychainEntitlements() throws {
         let account = "signdock-keychain-test-" + UUID().uuidString
         let payload = Data(UUID().uuidString.utf8)
@@ -159,11 +193,13 @@ private enum CertificateFixture {
     }
 
     static func profile(bundle: String, team: String = "TESTTEAM01", expiry: Date = Date().addingTimeInterval(3_600),
-                        certificate: Data = der, id: String = UUID().uuidString) -> Data {
+                        certificate: Data = der, id: String = UUID().uuidString, extra: [String: Any] = [:]) -> Data {
         // Metadata fixture only; intentionally not an Apple-signed provisioning profile.
+        var entitlements: [String: Any] = ["application-identifier": team + "." + bundle, "get-task-allow": true]
+        entitlements.merge(extra) { _, new in new }
         let values: [String: Any] = ["UUID": id, "Name": id, "TeamIdentifier": [team], "ExpirationDate": expiry,
             "DeveloperCertificates": [certificate], "ProvisionedDevices": ["test-device"],
-            "Entitlements": ["application-identifier": team + "." + bundle, "get-task-allow": true]]
+            "Entitlements": entitlements]
         return try! PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
     }
 }

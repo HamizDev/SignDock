@@ -59,12 +59,18 @@ check_settings() {
 }
 check_settings "artifacts/system-settings-$scenario.txt"
 
+tests=("-only-testing:SignDockUITests/SignDockUITests/$test_name")
+if [[ "${GITHUB_ACTIONS:-}" == true && ( "$scenario" == light || "$scenario" == dark ) ]]; then
+  python3 scripts/prepare_certificate_test.py
+  tests+=("-only-testing:SignDockUITests/SignDockUITests/testCertificateImport")
+fi
+
 test_status=0
 xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug \
   -destination "platform=iOS Simulator,id=$simulator_id" \
   -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO \
   -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData \
-  -only-testing:"SignDockUITests/SignDockUITests/$test_name" \
+  "${tests[@]}" \
   -resultBundlePath "artifacts/SignDock-$scenario.xcresult" test-without-building \
   || test_status=$?
 
@@ -73,11 +79,12 @@ check_settings "artifacts/system-settings-$scenario-after.txt"
 
 xcrun xcresulttool get test-results summary \
   --path "artifacts/SignDock-$scenario.xcresult" > "artifacts/test-summary-$scenario.json"
-python3 - "artifacts/test-summary-$scenario.json" <<'PY'
+python3 - "artifacts/test-summary-$scenario.json" "${#tests[@]}" <<'PY'
 import json, sys
 summary = json.load(open(sys.argv[1]))
 print(json.dumps(summary, ensure_ascii=False, indent=2))
-if summary.get('totalTestCount') != 1 or summary.get('passedTests') != 1:
-    raise SystemExit('Expected one executed, passing UI scenario; empty or failed test selections are not accepted')
+expected = int(sys.argv[2])
+if summary.get('totalTestCount') != expected or summary.get('passedTests') != expected:
+    raise SystemExit(f'Expected {expected} passing UI scenarios. Empty or failed test selections are not accepted.')
 PY
 exit "$test_status"

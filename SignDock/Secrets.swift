@@ -122,7 +122,8 @@ struct ProfileMetadata {
     let expiration: Date
     let devices: [String]
     let certificates: [Data]
-    let entitlementKeys: [String]
+    let entitlements: [String: Any]
+    var entitlementKeys: [String] { entitlements.keys.sorted() }
     let development: Bool
 
     // Metadata preview only; this does not authenticate a CMS signature.
@@ -144,7 +145,7 @@ struct ProfileMetadata {
         teamIDs = p["TeamIdentifier"] as? [String] ?? []
         devices = p["ProvisionedDevices"] as? [String] ?? []
         certificates = p["DeveloperCertificates"] as? [Data] ?? []
-        entitlementKeys = ent.keys.sorted()
+        entitlements = ent
         development = ent["get-task-allow"] as? Bool ?? false
     }
 

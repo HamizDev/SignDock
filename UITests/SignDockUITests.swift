@@ -49,7 +49,7 @@ final class SignDockUITests: XCTestCase {
             XCTAssertTrue(waitFor(tab, matching: "selected == true"), "The requested tab must become selected.")
             assertScreen(destination.screen, title: destination.title, in: app)
             if destination.screen == "screen.certificates" {
-                for identifier in ["certificates.import-identity", "certificates.import-profile"] {
+                for identifier in ["certificates.import-identity", "certificates.import-profile", "certificates.import-folder"] {
                     let action = app.buttons[identifier]
                     XCTAssertTrue(action.waitForExistence(timeout: 5))
                     XCTAssertTrue(action.isEnabled, "The simulator's real Keychain must allow certificate import.")
@@ -83,6 +83,47 @@ final class SignDockUITests: XCTestCase {
     }
 
     @MainActor
+    func testCertificateImport() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launch()
+        let name = XCUIDevice.shared.appearance == .dark ? "dark" : "light"
+        tap(app.tabBars.firstMatch.buttons["证书"])
+        assertScreen("screen.certificates", title: "证书", in: app)
+        // The CI simulator contains only the throwaway pair created for this run.
+        tap(app.buttons["certificates.import-folder"])
+        XCTAssertTrue(app.buttons["certificate-folder.identity"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["certificate-folder.profile"].exists)
+        capture("08-certificate-folder-\(name)", in: app)
+        tap(app.buttons["certificate-folder.identity"])
+        assertScreen("screen.certificate-import", title: "导入证书", in: app)
+        tap(app.buttons["certificate-import.confirm"])
+        XCTAssertTrue(waitFor(app.navigationBars["导入证书"], matching: "exists == false"))
+        let identity = app.buttons["certificates.identity"].firstMatch
+        XCTAssertTrue(identity.waitForExistence(timeout: 10))
+        tap(app.buttons["certificates.import-folder"])
+        tap(app.buttons["certificate-folder.profile"])
+        assertScreen("screen.profile-details", title: "描述文件详情", in: app)
+        tap(app.buttons["profile.capabilities"])
+        assertScreen("screen.certificate-capabilities", title: "签名能力", in: app)
+        XCTAssertTrue(app.staticTexts["development"].waitForExistence(timeout: 10))
+        capture("09-profile-capabilities-\(name)", in: app)
+        tap(app.navigationBars["签名能力"].buttons.element(boundBy: 0))
+        tap(app.navigationBars["描述文件详情"].buttons.element(boundBy: 0))
+        tap(identity)
+        assertScreen("screen.certificate-details", title: "证书详情", in: app)
+        let linked = app.buttons["certificate.linked-profile"].firstMatch
+        XCTAssertTrue(linked.waitForExistence(timeout: 10))
+        capture("10-linked-certificate-\(name)", in: app)
+        tap(linked)
+        XCTAssertTrue(app.staticTexts["development"].waitForExistence(timeout: 10))
+        tap(app.navigationBars["签名能力"].buttons.element(boundBy: 0))
+        tap(app.navigationBars["证书详情"].buttons.element(boundBy: 0))
+        assertScreen("screen.certificates", title: "证书", in: app)
+    }
+
+    @MainActor
     func testTabletNavigation() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -92,9 +133,10 @@ final class SignDockUITests: XCTestCase {
         assertScreen("screen.workspace", title: "工作区", in: app)
         capture("ipad-workspace", in: app, expectedAppearance: .light)
         // iPad can use a top tab bar or sidebar. Exercise the same destinations.
-        for (title, identifier) in [("设置", "screen.settings"), ("软件源", "screen.sources"), ("工作区", "screen.workspace")] {
+        for (title, identifier) in [("证书", "screen.certificates"), ("设置", "screen.settings"), ("软件源", "screen.sources"), ("工作区", "screen.workspace")] {
             tap(app.buttons[title].firstMatch)
             assertScreen(identifier, title: title, in: app)
+            if identifier == "screen.certificates" { capture("ipad-certificates", in: app, expectedAppearance: .light) }
             if identifier == "screen.sources" {
                 capture("ipad-sources", in: app, expectedAppearance: .light)
                 tap(app.buttons["action.add-source"])
@@ -126,6 +168,9 @@ final class SignDockUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
         assertScreen("screen.workspace", title: "工作区", in: app)
         capture("ax-workspace-maximum-text-increased-contrast", in: app, expectedAppearance: .light)
+        tap(app.tabBars.firstMatch.buttons["证书"])
+        assertScreen("screen.certificates", title: "证书", in: app)
+        capture("ax-certificates-maximum-text-increased-contrast", in: app, expectedAppearance: .light)
         tap(app.tabBars.firstMatch.buttons["软件源"])
         assertScreen("screen.sources", title: "软件源", in: app)
         capture("ax-sources-maximum-text-increased-contrast", in: app, expectedAppearance: .light)

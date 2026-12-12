@@ -5,8 +5,10 @@ struct CertificatesView: View {
     @ObservedObject var store: CertificateStore
     var credentials: TeamCredentials?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var importing = false
-    @State private var importingIdentity = true
+    @State private var importSource: CertificateImportSource?
+    @State private var pickedFile: CertificateImportFile?
+    @State private var reading = false
+    @State private var importedProfileID: String?
     @State private var pendingIdentity: IdentityImport?
     @State private var errorMessage = ""
     @State private var showingError = false
@@ -30,14 +32,14 @@ struct CertificatesView: View {
             Section {
                 DockGlassGroup(spacing: 12) {
                     VStack(spacing: 12) {
-                        Button { importingIdentity = true; importing = true } label: {
+                        Button { importSource = .identity } label: {
                             Label(certificateText("导入 P12 证书", "Import P12 identity"), systemImage: "person.badge.key.fill")
                                 .frame(maxWidth: .infinity)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .dockActionStyle(.primary)
                         .accessibilityIdentifier("certificates.import-identity")
-                        Button { importingIdentity = false; importing = true } label: {
+                        Button { importSource = .profile } label: {
                             Label(certificateText("导入描述文件", "Import provisioning profile"), systemImage: "doc.badge.plus")
                                 .frame(maxWidth: .infinity)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -46,8 +48,16 @@ struct CertificatesView: View {
                         .accessibilityIdentifier("certificates.import-profile")
                     }
                 }
+                Button { importSource = .folder } label: {
+                    Label(certificateText("从文件夹导入", "Import from folder"), systemImage: "folder")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityIdentifier("certificates.import-folder")
+                if reading { ProgressView(certificateText("正在读取文件…", "Reading file…")) }
+            } footer: {
+                Text(certificateText("如果文件显示为灰色，请从文件夹导入。", "If a file is dimmed, import it from its folder."))
             }
-            .disabled(!store.isAvailable)
+            .disabled(!store.isAvailable || reading)
 
             Section(certificateText("签名证书", "Signing identities")) {
                 if store.identities.isEmpty {
@@ -78,6 +88,7 @@ struct CertificatesView: View {
                             }
                         }
                     }
+                    .accessibilityIdentifier("certificates.identity")
                     .accessibilityValue(certificate.id == store.selectedIdentityID
                         ? certificateText("默认签名证书", "Default signing identity") : "")
                 }
@@ -108,26 +119,50 @@ struct CertificatesView: View {
         }
         .navigationTitle(certificateText("证书", "Certificates"))
         .accessibilityIdentifier("screen.certificates")
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
-            do {
-                guard let url = try result.get().first else { return }
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                let limit = importingIdentity ? 100_000 : 1_000_000
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
-                guard size > 0, size <= limit else { throw CertificateStoreError.tooLarge }
-                let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-                if importingIdentity { pendingIdentity = IdentityImport(bytes: bytes) }
-                else { try store.importProfile(bytes) }
-            } catch { errorMessage = error.localizedDescription; showingError = true }
+        .sheet(item: $importSource, onDismiss: readSelection) { source in
+            if source == .folder {
+                CertificateFolderBrowser { file in
+                    pickedFile = file
+                    importSource = nil
+                }
+                .dockSheetPresentation()
+            } else {
+                CertificateDocumentPicker(source: source) { url in
+                    pickedFile = url.map { CertificateImportFile(url: $0, folder: nil) }
+                    importSource = nil
+                }
+            }
         }
         .sheet(item: $pendingIdentity) { input in
             CertificateImportView(store: store, p12: input.bytes)
                 .dockSheetPresentation()
         }
+        .navigationDestination(item: $importedProfileID) { id in
+            CertificateProfileDetailView(store: store, profileID: id)
+        }
         .alert(certificateText("无法导入", "Import failed"), isPresented: $showingError) {
             Button(certificateText("好", "OK"), role: .cancel) {}
         } message: { Text(errorMessage) }
+    }
+
+    // Wait for the picker to finish dismissing before presenting the password form.
+    private func readSelection() {
+        guard let file = pickedFile else { return }
+        pickedFile = nil
+        reading = true
+        Task {
+            defer { reading = false }
+            do {
+                let input = try await Task.detached(priority: .userInitiated) { try file.read() }.value
+                switch input.kind {
+                case .identity: pendingIdentity = IdentityImport(bytes: input.bytes)
+                case .profile: importedProfileID = try store.importProfile(input.bytes)
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+                showingError = true
+            }
+        }
     }
 }
 
@@ -230,6 +265,7 @@ private struct CertificateDetailView: View {
                         }
                     }
                 }
+                CertificateCapabilityLinks(certificate: certificate, profiles: store.profiles)
                 Section(certificateText("私钥", "Private key")) {
                     Text(keyStatus(certificate)).fixedSize(horizontal: false, vertical: true)
                     if store.hasMaterial(identityID: identityID) {
@@ -334,6 +370,14 @@ private struct CertificateProfileDetailView: View {
     var body: some View {
         Form {
             if let profile {
+                Section {
+                    NavigationLink {
+                        CertificateCapabilitiesView(profile: profile)
+                    } label: {
+                        Label(certificateText("签名能力", "Signing capabilities"), systemImage: "checklist")
+                    }
+                    .accessibilityIdentifier("profile.capabilities")
+                }
                 Section(certificateText("描述文件", "Provisioning profile")) {
                     Text(profile.name).font(.headline).fixedSize(horizontal: false, vertical: true)
                     DockDetailValue(title: certificateText("应用标识", "Application identifier"), value: profile.applicationID, monospaced: true)
