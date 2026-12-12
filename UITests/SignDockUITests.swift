@@ -141,13 +141,37 @@ final class SignDockUITests: XCTestCase {
         if !accessibilityBar.exists {
             try settingsControl(accessibilityLabels, type: .button, in: settings).tap()
         }
-        // At maximum text size the Settings cell and its actual button are
-        // separate AX elements. Tapping the cell did not navigate during teardown.
-        try settingsControl(displayTextLabels, type: .button, in: settings).tap()
+        try tapDisplayTextSettingsCell(in: settings)
         guard displayBar.waitForExistence(timeout: 5) else {
             capture("ax-settings-navigation-failure", in: settings)
             throw SettingsFailure.missingControl("Display & Text Size navigation")
         }
+    }
+
+    @MainActor
+    private func tapDisplayTextSettingsCell(in settings: XCUIApplication) throws {
+        let cell = settings.cells["DISPLAY_AND_TEXT"]
+        for attempt in 0..<7 {
+            let window = settings.windows.firstMatch.frame
+            let navigationBottom = settings.navigationBars.firstMatch.frame.maxY
+            if cell.exists {
+                let frame = cell.frame
+                if !frame.isEmpty, window.contains(frame), frame.minY >= navigationBottom {
+                    // At maximum text size the label spans two lines. The recorded
+                    // row's chevron is at its trailing midpoint; use the live frame.
+                    cell.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+                    return
+                }
+                if attempt < 6 {
+                    if frame.minY < navigationBottom { settings.swipeDown() }
+                    else { settings.swipeUp() }
+                }
+            } else if attempt < 6 {
+                settings.swipeUp()
+            }
+        }
+        capture("ax-settings-cell-not-visible", in: settings)
+        throw SettingsFailure.missingControl("Fully visible DISPLAY_AND_TEXT settings cell")
     }
 
     @MainActor
