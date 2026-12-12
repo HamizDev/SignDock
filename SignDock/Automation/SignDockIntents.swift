@@ -15,7 +15,8 @@ struct ImportIPAIntent: AppIntent {
     static let title: LocalizedStringResource = "导入 IPA 到 SignDock"
     static let description = IntentDescription("把文件保存到本地 IPA 文件库并打开编辑器。")
     static let openAppWhenRun = true
-    @Parameter(title: "IPA 文件", supportedContentTypes: [.data])
+    // The UTType overload starts at iOS 18; retain the identifier overload for iOS 17.
+    @Parameter(title: "IPA 文件", supportedTypeIdentifiers: ["public.data"])
     var file: IntentFile
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -33,7 +34,7 @@ struct SignIPAIntent: AppIntent {
     static let title: LocalizedStringResource = "使用默认身份签名 IPA"
     static let description = IntentDescription("在手机上使用已选证书及匹配的描述文件签名，并返回 IPA 文件。先在 SignDock 导入签名身份；临时身份需要当前会话仍可用。")
     static let openAppWhenRun = true
-    @Parameter(title: "IPA 文件", supportedContentTypes: [.data])
+    @Parameter(title: "IPA 文件", supportedTypeIdentifiers: ["public.data"])
     var file: IntentFile
     @Parameter(title: "新的 Bundle ID（可选）") var bundleIdentifier: String?
     @Parameter(title: "目标设备 UDID（可选）") var deviceUDID: String?

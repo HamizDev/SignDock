@@ -9,6 +9,27 @@ import ZIPFoundation
 /// process. They are not Apple credentials, never touch Keychain, and cannot
 /// authorize installation on an iPhone. Tests prove local signing integrity.
 final class SigningServiceTests: XCTestCase {
+    func testPackagingUsesCanonicalFileURLsAcrossDirectoryAliases() throws {
+        let fm = FileManager.default
+        let workspace = fm.temporaryDirectory.appendingPathComponent("SignDock-Packaging-Test-" + UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: workspace) }
+        let root = workspace.appendingPathComponent("ActualArchive", isDirectory: true)
+        let payload = root.appendingPathComponent("Payload", isDirectory: true)
+        try fm.createDirectory(at: payload, withIntermediateDirectories: true)
+        let expected = Data("path alias regression".utf8)
+        try expected.write(to: payload.appendingPathComponent("resource.txt"))
+        let alias = workspace.appendingPathComponent("MuchLongerAliasForTheArchive", isDirectory: true)
+        try fm.createSymbolicLink(at: alias, withDestinationURL: root)
+        let output = workspace.appendingPathComponent("Output.ipa")
+        try SigningService.package(alias, to: output, progress: { _ in })
+        let archive = try Archive(url: output, accessMode: .read)
+        let entry = try XCTUnwrap(archive["Payload/resource.txt"])
+        var data = Data()
+        XCTAssertEqual(try archive.extract(entry) { data.append($0) }, entry.checksum)
+        XCTAssertEqual(data, expected)
+        XCTAssertEqual(Set(archive.map(\.path)), ["Payload/", "Payload/resource.txt"])
+    }
+
     func testSignsMainAppExtensionAndFrameworkWithoutChangingOriginal() async throws {
         let fixture = try Fixture(); defer { fixture.remove() }
         let original = try Data(contentsOf: fixture.input)

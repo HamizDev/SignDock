@@ -271,14 +271,26 @@ enum SigningService {
         }
     }
 
-    private static func package(_ root: URL, to output: URL,
-                                progress: @Sendable (SigningProgress) -> Void) throws {
-        let files = try descendants(root)
+    static func package(_ root: URL, to output: URL,
+                        progress: @Sendable (SigningProgress) -> Void) throws {
+        // Foundation may enumerate /private/var URLs when the temporary root was
+        // expressed as /var. Deriving a relative name by character count mixes
+        // those aliases and can point ZIPFoundation at a nonexistent Payload.
+        // Compare canonical path components and read each enumerated file URL
+        // directly; archive entry names are a separate, validated value.
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        let rootComponents = canonicalRoot.pathComponents
+        let files = try descendants(canonicalRoot)
         let archive = try Archive(url: output, accessMode: .create)
         for (index, file) in files.enumerated() {
             try Task.checkCancellation()
-            let relative = String(file.path.dropFirst(root.path.count + 1))
-            try archive.addEntry(with: relative, relativeTo: root, compressionMethod: .deflate)
+            let canonicalFile = file.resolvingSymlinksInPath().standardizedFileURL
+            let components = canonicalFile.pathComponents
+            guard components.count > rootComponents.count, components.starts(with: rootComponents) else {
+                throw DockError.invalid("打包路径超出签名工作目录。")
+            }
+            let relative = components.dropFirst(rootComponents.count).joined(separator: "/")
+            try archive.addEntry(with: relative, fileURL: canonicalFile, compressionMethod: .deflate)
             progress(.init(fraction: 0.81 + 0.18 * Double(index + 1) / Double(max(1, files.count)), message: "打包已签名 IPA"))
         }
     }
