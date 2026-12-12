@@ -1,26 +1,31 @@
-# Manual acceptance · 0.0.1
+# SignDock 0.0.1 验证记录
 
-Use a dedicated least-privilege team API key, an existing registered test device, and a disposable Bundle ID under your control.
+## 自动验证
 
-| Test | Expected |
-|---|---|
-| Open without credentials | No network or resource mutation |
-| Bad P8, invalid issuer | Rejected; no credential saved |
-| Incorrect P12 password | Error; no private material retained |
-| P12 from another team | No exact match, cannot apply |
-| Expired certificate | No exact match |
-| Valid team credentials | Certificates/devices fetched via official API |
-| Disabled device | Not available in picker |
-| Preview new ID | Read-only; no resource created |
-| Cancel confirmation | No writes |
-| Existing active matching profile | Reuse, no creation |
-| Existing profile wrong certificate/device/expired | New profile preview, confirmation required |
-| Successful creation | Export original profile only after certificate, device, type, team hint and expiry checks |
-| API 401/403/429 | Error surfaced, no automatic retry |
-| After uncertain write failure | Re-preview before retry |
-| Remove local credentials or cache | No remote revoke/delete |
-| Relaunch | Device-only keychain restores credentials/public cert/last profile |
-| Inspect app network | Only api.appstoreconnect.apple.com for API calls |
-| Exported profile | Verify using Apple signing tooling before installation |
+- 当前批次：0.0.1 (3)，本地实现已接入所有初版功能；原生构建和 Swift 测试以本次 GitHub Actions 结果为准。
+- Python 安装服务测试：6 项，在本地实际执行通过。验证了授权、hash、IPA 元数据、路径、限时下载、Range 和删除。
+- Swift 签名集成测试：生成临时 P12、CMS profile 与 Mach-O 主 App/扩展/Framework；由 OpenSSL 交叉验证生成的 CMS。待当前 CI 执行确认。
+- iOS 测试：证书事务/状态、描述文件匹配、IPA 映射、安装链接、软件源与文件库存储边界。待当前 CI 执行确认。
+- 旧 Build 2 的成功构建不能作为本批次通过的依据。
 
-No real-account request or device build has been executed as of the initial commit. Test locally with your own credentials. Never paste keys into issue reports. Profile XML is a metadata parser, not independent CMS signature verification.
+## 必须用真实设备/账号验收
+
+| 场景 | 验收点 | 本环境状态 |
+| --- | --- | --- |
+| P12 导入 | 正确与错误密码、临时身份、保存后重启、锁定设备 | 无真实用户凭据，未执行 |
+| Apple API | 官方团队 key 权限、选中证书精确匹配、设备、生成/复用每组件 profile | 无账号 API key，未执行 |
+| 真正 Apple profile | CMS 完整性、证书授权、旧 App ID Prefix、扩展能力 | 只有合成测试材料 |
+| 吊销检测 | 网络正常/断网/明确吊销响应/Apple 链获取 | API已接；未以真实吊销证书执行 |
+| 签名 IPA 安装 | Ad Hoc/开发签名、目标 UDID、主 App+小组件实际启动 | 无连接的 iPhone，未执行 |
+| 灵动岛 | 开始、进度、取消、失败、系统关闭 Live Activities | 编译目标及状态代码；待真机 |
+| 后台 | 锁屏、切后台、系统终止、取消清理 | 待真机；不宣称无限后台 |
+| 快捷指令 | 文件输入、默认身份、返回 IPA、同时调用防串包 | App Intents 已接入；系统交接待真机 |
+| 安装服务 | 自有域名 TLS、上传、系统安装提示、到期与删除 | 服务逻辑自动测试；未部署公网/真机 |
+| 软件源 | 实际源刷新、取消大文件、空间不足 | 合成源与文件测试；真实源选择由用户 |
+
+## 重要区分
+
+- Profile 预览只读元数据；签名前另做 CMS 摘要/签名完整性检查。该检查没有把自行签出的 CMS 当作 Apple 授权。
+- RorkSign 输出还需要 SignDock 检查代码页、CMS 签名证书、Info.plist/CodeResources 特殊哈希槽，以及每组件实际嵌入的 profile/entitlements。
+- 证书在团队列表中找不到、无法联网或正响应缺失，一律不能显示“已吊销”。
+- 收到 itms-services 的 open 成功回调只能表示系统接受交接，不是安装成功回执。

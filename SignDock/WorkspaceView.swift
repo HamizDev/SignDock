@@ -2,138 +2,170 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct WorkspaceView: View {
-    @ObservedObject var model: DockModel
-    @Binding var selection: Int
-    @State private var workspace: URL?
-    @State private var original: URL?
-    @State private var info: IPAInfo?
-    @State private var output: URL?
+    @ObservedObject var workspace: SigningWorkspaceModel
+    @ObservedObject var certificates: CertificateStore
+    @ObservedObject var library: IPALibraryStore
+    let onProvision: (String) -> Void
     @State private var importing = false
-    @State private var busy = false
-    @State private var message = ""
-    @State private var name = ""
-    @State private var bundle = ""
-    @State private var version = ""
-    @State private var build = ""
 
     var body: some View {
         Form {
-            Section("IPA workspace") {
-                Button { importing = true } label: { Label("Import IPA", systemImage: "square.and.arrow.down") }
-                if let info {
-                    LabeledContent("Original file", value: info.filename)
-                    LabeledContent("Archive size", value: ByteCountFormatter.string(fromByteCount: info.size, countStyle: .file))
-                    LabeledContent("Original Bundle ID", value: info.bundle)
-                    LabeledContent("Minimum OS", value: info.minimumOS)
-                    DisclosureGroup("Embedded components") {
-                        ForEach(info.components) { item in
-                            Text(item.bundle).font(.caption.monospaced())
-                        }
+            Section {
+                HStack(spacing: 14) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 34)).foregroundStyle(.indigo)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("SignDock").font(.title2.bold())
+                        Text("本地签名，井然有序。")
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
-                }
-                Text("Files remain on this device. The source IPA is never modified.").font(.caption).foregroundStyle(.secondary)
+                }.padding(.vertical, 8)
+                Button { importing = true } label: { Label("导入 IPA", systemImage: "square.and.arrow.down") }
+                    .disabled(workspace.busy || workspace.isAutomating)
             }
-            if info != nil {
-                Section("App metadata") {
-                    TextField("Display name", text: $name)
-                    TextField("Bundle ID", text: $bundle).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Version", text: $version).textInputAutocapitalization(.never)
-                    TextField("Build number", text: $build).textInputAutocapitalization(.never)
-                    if let info, bundle != info.bundle {
-                        Text("Component IDs under the original prefix will be updated. Localized display names and other embedded identifiers may need additional editing.").font(.caption).foregroundStyle(.secondary)
+            if let info = workspace.info {
+                metadata(info).disabled(workspace.busy || workspace.isAutomating)
+                signingIdentity.disabled(workspace.busy || workspace.isAutomating)
+                componentProfiles.disabled(workspace.busy || workspace.isAutomating)
+                Section("处理") {
+                    if workspace.busy {
+                        ProgressView(value: workspace.progress) { Text(workspace.phase.isEmpty ? "正在处理…" : workspace.phase) }
+                        if workspace.canCancel { Button("取消签名", role: .cancel) { workspace.cancel() } }
+                    } else {
+                        Button {
+                            Task {
+                                do { _ = try await workspace.sign(certificates: certificates, library: library) }
+                                catch { workspace.message = error.localizedDescription }
+                            }
+                        } label: { Label("签名并校验 IPA", systemImage: "signature") }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(certificates.selectedIdentityID == nil || workspace.isAutomating)
+                        Button("只保存编辑后的 IPA") { Task { await workspace.exportEdited(library: library) } }.disabled(workspace.isAutomating)
+                        Text("所有操作都生成新文件。只编辑的 IPA 需要签名后才能安装。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    Button("Use Bundle ID for automatic provisioning") {
-                        model.bundle = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
-                        model.plan = nil
-                        selection = 3
-                    }.disabled(!IPAEditor.validBundle(bundle.trimmingCharacters(in: .whitespacesAndNewlines)) || model.busy)
                 }
-                Section("Manual signing preflight") {
-                    if let cert = model.localCert {
-                        Label(cert.name, systemImage: "key")
-                    } else { Text("Import a P12 in Account.") }
-                    if let profile = model.importedProfile {
-                        LabeledContent("Profile", value: profile.name)
-                        if let cert = model.localCert {
-                            let match = profile.allows(bundle: bundle.trimmingCharacters(in: .whitespacesAndNewlines), certificate: cert.data)
-                            Label(match ? "Main app metadata matches" : "Profile mismatch or expired", systemImage: match ? "checkmark.circle" : "exclamationmark.triangle")
-                                .foregroundStyle(match ? Color.green : Color.orange)
-                        }
-                    } else { Text("Import a profile in Resources.") }
-                    Text("Metadata check only; no CMS signature, device authorization, extension entitlements or installability verification.").font(.caption).foregroundStyle(.secondary)
-                }
-                Section("Export") {
-                    Button("Create edited IPA") { edit() }.disabled(busy)
-                    if let output {
-                        ShareLink(item: output) { Label("Share edited IPA", systemImage: "square.and.arrow.up") }
-                    }
-                    Text("Edited packages REQUIRE re-signing. This version does not sign or install apps. Existing signatures and profiles are not updated.").font(.caption).foregroundStyle(.orange)
-                    Button("Clear local workspace", role: .destructive) { clear() }
+            } else {
+                Section {
+                    ContentUnavailableView("从一个 IPA 开始", systemImage: "doc.zipper",
+                                           description: Text("导入文件，选择签名身份，并为 App 和扩展匹配描述文件。"))
                 }
             }
-            if busy { ProgressView("Processing IPA…") }
-            if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            if let item = workspace.result, let info = workspace.resultInfo {
+                SigningResultSection(item: item, info: info, library: library)
+            }
+            if !workspace.message.isEmpty {
+                Section { Text(workspace.message).font(.footnote).textSelection(.enabled) }
+            }
         }
-        .navigationTitle("Apps")
-        .disabled(busy)
-        .onChange(of: name) { _ in invalidateOutput() }
-        .onChange(of: bundle) { _ in invalidateOutput() }
-        .onChange(of: version) { _ in invalidateOutput() }
-        .onChange(of: build) { _ in invalidateOutput() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data], allowsMultipleSelection: false) { result in
-            do {
-                guard let url = try result.get().first else { return }
-                load(url)
-            } catch { message = error.localizedDescription }
+        .navigationTitle("工作区")
+        .onChange(of: workspace.name) { invalidate() }
+        .onChange(of: workspace.bundle) { invalidate() }
+        .onChange(of: workspace.version) { invalidate() }
+        .onChange(of: workspace.build) { invalidate() }
+        .onChange(of: workspace.deviceUDID) { invalidate() }
+        .onChange(of: workspace.componentOverrides) { invalidate() }
+        .onChange(of: workspace.profileOverrides) { invalidate() }
+        .onChange(of: certificates.selectedIdentityID) { invalidate() }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
+            switch result {
+            case .success(let url): Task { await workspace.open(url, library: library, importing: true) }
+            case .failure(let error): workspace.message = error.localizedDescription
+            }
         }
     }
 
-    private func invalidateOutput() { output = nil }
+    private func invalidate() { if !workspace.busy { workspace.clearResult() } }
 
-    private func clear() {
-        if let workspace { try? FileManager.default.removeItem(at: workspace) }
-        workspace = nil; original = nil; info = nil; output = nil
-        message = ""
-    }
-
-    private func load(_ url: URL) {
-        busy = true
-        message = ""
-        Task {
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SignDock-" + UUID().uuidString, isDirectory: true)
-            do {
-                let (local, metadata) = try await Task.detached(priority: .userInitiated) {
-                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
-                    return try IPAEditor.importIPA(url, into: directory)
-                }.value
-                clear()
-                workspace = directory; original = local; info = metadata
-                name = metadata.name; bundle = metadata.bundle
-                version = metadata.version; build = metadata.build
-                message = "IPA imported."
-            } catch {
-                try? FileManager.default.removeItem(at: directory)
-                message = error.localizedDescription
-            }
-            busy = false
+    private func metadata(_ info: IPAInfo) -> some View {
+        Section("App 信息") {
+            LabeledContent("原文件", value: info.filename)
+            LabeledContent("大小", value: ByteCountFormatter.string(fromByteCount: info.size, countStyle: .file))
+            TextField("显示名称", text: $workspace.name)
+            TextField("Bundle ID", text: $workspace.bundle)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("版本", text: $workspace.version).keyboardType(.numbersAndPunctuation)
+            TextField("构建号", text: $workspace.build).keyboardType(.numbersAndPunctuation)
+            Text("版本和构建号同步到内嵌组件。更改 Bundle ID 可能影响原 App 的推送、共享容器和钥匙串，需要匹配的描述文件。")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("为主 App 准备描述文件") { onProvision(workspace.bundle) }
         }
     }
 
-    private func edit() {
-        guard let workspace, let original else { return }
-        let target = workspace.appendingPathComponent("Requires-Resigning-" + UUID().uuidString.prefix(8) + ".ipa")
-        let b = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let n = name, v = version, k = build
-        busy = true; output = nil; message = ""
-        Task {
-            do {
-                _ = try await Task.detached(priority: .userInitiated) {
-                    try IPAEditor.edit(original, output: target, bundle: b, name: n, version: v, build: k)
-                }.value
-                output = target
-                message = "Edited archive verified. Re-sign before installing."
-            } catch { message = error.localizedDescription }
-            busy = false
+    private var signingIdentity: some View {
+        Section("签名身份") {
+            if certificates.identities.isEmpty {
+                Text("先在“证书”页导入 P12 和描述文件。")
+            } else {
+                Picker("证书", selection: Binding(get: { certificates.selectedIdentityID ?? "" }, set: { value in
+                    do { try certificates.selectIdentity(value) } catch { workspace.message = error.localizedDescription }
+                })) {
+                    ForEach(certificates.identities) { Text($0.name).tag($0.id) }
+                }
+                if let identity = certificates.selectedIdentity, !certificates.hasMaterial(identityID: identity.id) {
+                    Label("此证书需要重新导入 P12 密码", systemImage: "key").foregroundStyle(.orange)
+                }
+            }
+            TextField("设备 UDID（可选）", text: $workspace.deviceUDID)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Text("填写后检查所有描述文件是否覆盖该设备。不填写时，设备资格由安装时的系统验证。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var componentProfiles: some View {
+        Section("App 与扩展的独立描述文件") {
+            ForEach(workspace.mappedComponents) { component in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(component.path == workspace.info?.components.first?.path ? "主 App" : "内嵌组件")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if component.path != workspace.info?.components.first?.path {
+                        TextField("组件 Bundle ID", text: Binding(get: {
+                            workspace.mappedComponents.first(where: { $0.path == component.path })?.bundle ?? ""
+                        }, set: { workspace.componentOverrides[component.path] = $0 }))
+                        .font(.caption.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    } else { Text(component.bundle).font(.caption.monospaced()).textSelection(.enabled) }
+                    componentPicker(component)
+                    if component.path != workspace.info?.components.first?.path {
+                        Button("为此组件准备描述文件") { onProvision(component.bundle) }.font(.caption)
+                    }
+                }.padding(.vertical, 4)
+            }
+            Text("每个组件分别匹配证书、团队和授权能力。缺少匹配项时会停止签名，并指出具体组件。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func componentPicker(_ component: IPAInfo.Component) -> some View {
+        let identity = certificates.selectedIdentityID ?? ""
+        let matches = certificates.matchingProfiles(bundleID: component.bundle, identityID: identity,
+                                                    deviceUDID: workspace.deviceUDID.isEmpty ? nil : workspace.deviceUDID)
+        let selected = workspace.profileOverrides[component.bundle] ?? ""
+        return Picker("描述文件", selection: Binding(get: { selected }, set: { workspace.profileOverrides[component.bundle] = $0.isEmpty ? nil : $0 })) {
+            Text(matches.first.map { "自动 · " + $0.name } ?? "没有匹配的描述文件").tag("")
+            ForEach(matches) { Text($0.name).tag($0.id) }
+            if !selected.isEmpty, !matches.contains(where: { $0.id == selected }) {
+                Text("已选描述文件不再匹配").tag(selected)
+            }
+        }
+    }
+}
+
+private struct SigningResultSection: View {
+    let item: LibraryItem
+    let info: IPAInfo
+    @ObservedObject var library: IPALibraryStore
+    var body: some View {
+        Section(item.kind == .signed ? "签名结果" : "编辑结果") {
+            if let file = try? library.fileURL(for: item) {
+                Label(item.fileName, systemImage: item.kind == .signed ? "checkmark.seal" : "doc.zipper")
+                ShareLink(item: file) { Label("分享 IPA", systemImage: "square.and.arrow.up") }
+                if item.kind == .signed {
+                    NavigationLink { InstallView(file: file, info: info, hash: item.sha256) } label: {
+                        Label("安装到手机", systemImage: "iphone.and.arrow.forward")
+                    }
+                }
+            } else { Text("文件已移动或删除，请在文件库中检查。") }
         }
     }
 }

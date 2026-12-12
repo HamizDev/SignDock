@@ -102,14 +102,20 @@ enum IPAEditor {
         id == old ? new : (id.hasPrefix(old + ".") ? new + id.dropFirst(old.count) : id)
     }
 
-    private static func updateWatchReferences(_ plist: inout [String: Any], old: String, new: String) {
+    private static func updateWatchReferences(_ plist: inout [String: Any], mapping: [String: String]) {
+        func rewrite(_ value: String) -> String {
+            if let exact = mapping[value] { return exact }
+            let prefix = mapping.keys.filter { value.hasPrefix($0 + ".") }.max { $0.count < $1.count }
+            guard let prefix, let target = mapping[prefix] else { return value }
+            return target + value.dropFirst(prefix.count)
+        }
         for key in ["WKCompanionAppBundleIdentifier", "WKAppBundleIdentifier"] {
-            if let value = plist[key] as? String { plist[key] = replacement(value, old: old, new: new) }
+            if let value = plist[key] as? String { plist[key] = rewrite(value) }
         }
         if var ext = plist["NSExtension"] as? [String: Any],
            var attrs = ext["NSExtensionAttributes"] as? [String: Any] {
             for key in ["WKCompanionAppBundleIdentifier", "WKAppBundleIdentifier"] {
-                if let value = attrs[key] as? String { attrs[key] = replacement(value, old: old, new: new) }
+                if let value = attrs[key] as? String { attrs[key] = rewrite(value) }
             }
             ext["NSExtensionAttributes"] = attrs
             plist["NSExtension"] = ext
@@ -117,38 +123,45 @@ enum IPAEditor {
     }
 
     static func edit(_ source: URL, output: URL, bundle: String, name: String,
-                     version: String, build: String) throws -> IPAInfo {
+                     version: String, build: String, componentBundles: [String: String] = [:]) throws -> IPAInfo {
         let info = try inspect(source)
         guard validBundle(bundle), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               name.count <= 128, version.range(of: "^[0-9]+(\\.[0-9]+){0,2}$", options: .regularExpression) != nil,
               build.range(of: "^[0-9]+(\\.[0-9]+){0,2}$", options: .regularExpression) != nil,
               version.count <= 32, build.count <= 32 else { throw DockError.invalid("Invalid edited application metadata.") }
-        let mapped = info.components.map { replacement($0.bundle, old: info.bundle, new: bundle) }
-        guard mapped.allSatisfy(validBundle), Set(mapped).count == mapped.count else {
+        let knownPaths = Set(info.components.dropFirst().map(\.path))
+        guard Set(componentBundles.keys).isSubset(of: knownPaths) else {
+            throw DockError.invalid("Unknown component mapping.")
+        }
+        let mapped = info.components.map { componentBundles[$0.path] ?? replacement($0.bundle, old: info.bundle, new: bundle) }
+        guard mapped.allSatisfy(validBundle), Set(mapped).count == mapped.count,
+              Set(info.components.map(\.bundle)).count == info.components.count else {
             throw DockError.invalid("Conflicting or invalid component identifiers.")
         }
-        guard bundle == info.bundle || info.components.dropFirst().allSatisfy({ $0.bundle.hasPrefix(info.bundle + ".") }) else {
-            throw DockError.invalid("Embedded component has an unrelated Bundle ID. Edit is blocked until per-component mapping is available.")
+        guard info.components.dropFirst().enumerated().allSatisfy({ index, _ in mapped[index + 1].hasPrefix(bundle + ".") }) else {
+            throw DockError.invalid("Each embedded component Bundle ID must start with the main app Bundle ID and a dot.")
         }
         try FileManager.default.copyItem(at: source, to: output)
         do {
             let archive = try Archive(url: output, accessMode: .update)
             for (index, component) in info.components.enumerated() {
+                try Task.checkCancellation()
                 var plist = try read(archive, path: component.path)
                 plist["CFBundleIdentifier"] = mapped[index]
-                updateWatchReferences(&plist, old: info.bundle, new: bundle)
+                let references = Dictionary(uniqueKeysWithValues: zip(info.components.map(\.bundle), mapped))
+                updateWatchReferences(&plist, mapping: references)
+                plist["CFBundleShortVersionString"] = version
+                plist["CFBundleVersion"] = build
                 if index == 0 {
                     plist["CFBundleDisplayName"] = name
                     plist["CFBundleName"] = name
-                    plist["CFBundleShortVersionString"] = version
-                    plist["CFBundleVersion"] = build
                 }
                 let bytes = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
                 guard let entry = archive[component.path] else { throw DockError.invalid("Missing component.") }
                 try archive.remove(entry)
                 try archive.addEntry(with: component.path, type: .file, uncompressedSize: Int64(bytes.count), compressionMethod: .deflate) { position, size in
                     let start = Int(position)
-                    return bytes.subdata(in: start..<start + size)
+                    return bytes.subdata(in: start..<min(start + size, bytes.count))
                 }
             }
         } catch {

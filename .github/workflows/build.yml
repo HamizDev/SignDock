@@ -6,18 +6,72 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: signdock-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  core-signing:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - name: Exercise local signing with generated certificates and Mach-O fixtures
+        run: swift test --filter SigningServiceTests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SignDock-core-package-lock
+          path: Package.resolved
+          if-no-files-found: ignore
   simulator:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - run: xcodebuild -version
-      - name: Compile simulator
-        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Validate project and select simulator
+        run: |
+          set -euo pipefail
+          python3 scripts/generate_project.py
+          git diff --exit-code -- SignDock.xcodeproj
+          mkdir -p artifacts
+          xcrun simctl list devices available -j > artifacts/devices.json
+          python3 - <<'PY'
+          import json, os
+          devices = json.load(open('artifacts/devices.json'))['devices']
+          phones = [d for group in devices.values() for d in group if d['name'].startswith('iPhone') and d['isAvailable']]
+          if not phones: raise SystemExit('No iPhone simulator is available')
+          with open(os.environ['GITHUB_ENV'], 'a') as output: output.write('SIGNDOCK_SIM_ID=' + phones[0]['udid'] + '\n')
+          PY
+      - name: Run app, certificate, library and installation tests
+        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -parallel-testing-enabled NO -derivedDataPath DerivedData -resultBundlePath artifacts/SignDockTests.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Capture workspace screenshot
+        run: |
+          xcrun simctl launch "$SIGNDOCK_SIM_ID" com.hamizdev.signdock -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+          xcrun simctl io "$SIGNDOCK_SIM_ID" screenshot artifacts/SignDock-workspace.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SignDock-simulator-verification
+          path: |
+            artifacts
+            SignDock.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          if-no-files-found: ignore
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s server -p 'test_*.py' -v
   unsigned-ipa:
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Build for physical iPhone
@@ -28,10 +82,10 @@ jobs:
           mkdir -p build/Payload
           ditto DerivedData/Build/Products/Release-iphoneos/SignDock.app build/Payload/SignDock.app
           cd build
-          zip -qry SignDock-0.0.2-unsigned.ipa Payload
-          unzip -t SignDock-0.0.2-unsigned.ipa
+          zip -qry SignDock-0.0.1-build3-unsigned.ipa Payload
+          unzip -t SignDock-0.0.1-build3-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: SignDock-0.0.2-unsigned-ipa
-          path: build/SignDock-0.0.2-unsigned.ipa
+          name: SignDock-0.0.1-build3-unsigned-ipa
+          path: build/SignDock-0.0.1-build3-unsigned.ipa
           if-no-files-found: error

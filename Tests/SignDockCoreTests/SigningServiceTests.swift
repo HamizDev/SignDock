@@ -1,0 +1,305 @@
+import Foundation
+import CryptoKit
+import XCTest
+import RorkSign
+import ZIPFoundation
+@testable import SignDockCore
+
+/// All credentials and profiles in these tests are generated solely for this
+/// process. They are not Apple credentials, never touch Keychain, and cannot
+/// authorize installation on an iPhone. Tests prove local signing integrity.
+final class SigningServiceTests: XCTestCase {
+    func testSignsMainAppExtensionAndFrameworkWithoutChangingOriginal() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let original = try Data(contentsOf: fixture.input)
+        let mainProfile = try fixture.profile(bundle: Fixture.mainID)
+        let extensionProfile = try fixture.profile(bundle: Fixture.extensionID)
+        let result = try await SigningService.sign(fixture.request(profiles: [Fixture.mainID: mainProfile,
+            Fixture.extensionID: extensionProfile]), progress: { _ in })
+        XCTAssertEqual(result.bundle, Fixture.mainID)
+        XCTAssertEqual(Set(result.components.map(\.bundle)), [Fixture.mainID, Fixture.extensionID])
+        XCTAssertEqual(try Data(contentsOf: fixture.input), original)
+        let output = try Archive(url: fixture.output, accessMode: .read)
+        XCTAssertEqual(try fixture.read(output, "Payload/Main.app/embedded.mobileprovision"), mainProfile)
+        XCTAssertEqual(try fixture.read(output, "Payload/Main.app/PlugIns/Share.appex/embedded.mobileprovision"), extensionProfile)
+        for path in ["Payload/Main.app/Main", "Payload/Main.app/PlugIns/Share.appex/Share",
+                     "Payload/Main.app/Frameworks/Helper.framework/Helper"] {
+            let code = try fixture.read(output, path)
+            let signatures = try RorkSigner.readEmbeddedCodeSignatures(in: code)
+            XCTAssertEqual(signatures.count, 1)
+            let signature = try XCTUnwrap(signatures.first)
+            let cms = try XCTUnwrap(signature.firstSlot(0x10000))
+            let directory = try XCTUnwrap(signature.firstSlot(0))
+            // An independent OpenSSL implementation verifies the generated CMS.
+            let cmsURL = fixture.root.appendingPathComponent(UUID().uuidString + ".cms")
+            let contentURL = fixture.root.appendingPathComponent(UUID().uuidString + ".bin")
+            try Data(cms.data.dropFirst(8)).write(to: cmsURL)
+            try directory.data.write(to: contentURL)
+            try fixture.run(["cms", "-verify", "-binary", "-inform", "DER", "-in", cmsURL.path,
+                             "-content", contentURL.path, "-noverify", "-out", "/dev/null"])
+        }
+        XCTAssertFalse(output.contains { $0.path.hasSuffix(".p12") || $0.path.hasSuffix(".pem") })
+    }
+
+    func testMissingExtensionProfileFailsWithoutPublishingOutput() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let profiles = [Fixture.mainID: try fixture.profile(bundle: Fixture.mainID)]
+        await assertFails(fixture.request(profiles: profiles))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.output.path))
+    }
+
+    func testLegacyAppIDPrefixIsKeptSeparateFromTeamIdentifier() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let legacyPrefix = "OLDPREFIX1"
+        let profiles = [Fixture.mainID: try fixture.profile(bundle: Fixture.mainID, prefix: legacyPrefix),
+            Fixture.extensionID: try fixture.profile(bundle: Fixture.extensionID, prefix: legacyPrefix)]
+        _ = try await SigningService.sign(fixture.request(profiles: profiles), progress: { _ in })
+        let archive = try Archive(url: fixture.output, accessMode: .read)
+        let request = try SigningEntitlements.read(from: fixture.read(archive, "Payload/Main.app/Main"))
+        XCTAssertEqual(request["application-identifier"] as? String, legacyPrefix + "." + Fixture.mainID)
+        XCTAssertEqual(request["com.apple.developer.team-identifier"] as? String, Fixture.team)
+        XCTAssertEqual(try fixture.read(archive, "Payload/Main.app/embedded.mobileprovision"), profiles[Fixture.mainID])
+    }
+
+    func testWrongBundleExpiredProfileAndDeviceMismatchAreRejected() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let extensionProfile = try fixture.profile(bundle: Fixture.extensionID)
+        for main in [try fixture.profile(bundle: "com.example.wrong"),
+                     try fixture.profile(bundle: Fixture.mainID, expired: true),
+                     try fixture.profile(bundle: Fixture.mainID, devices: ["DEVICE-A"])] {
+            let request = fixture.request(profiles: [Fixture.mainID: main, Fixture.extensionID: extensionProfile], udid: "DEVICE-B")
+            await assertFails(request)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.output.path))
+        }
+    }
+
+    func testChangedIdentityRecordAndWrongP12PasswordAreRejected() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let profiles = try fixture.profiles()
+        let wrongCertificate = SavedIdentity(pkcs12: fixture.material.pkcs12, password: fixture.material.password, certificate: Data([1]))
+        await assertFails(fixture.request(profiles: profiles, identity: wrongCertificate))
+        let wrongPassword = SavedIdentity(pkcs12: fixture.material.pkcs12, password: "incorrect", certificate: fixture.material.certificate)
+        await assertFails(fixture.request(profiles: profiles, identity: wrongPassword))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.output.path))
+    }
+
+    func testCMSIntegrityRejectsChangedPayloadAndUnsignedXML() throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let good = try fixture.profile(bundle: Fixture.mainID)
+        let originalText = Data(Fixture.mainID.utf8)
+        var changed = good
+        let range = try XCTUnwrap(changed.range(of: originalText))
+        changed[range.lowerBound] = UInt8(ascii: "x")
+        XCTAssertThrowsError(try ProfileEnvelope.verifiedPropertyList(changed))
+        XCTAssertThrowsError(try ProfileEnvelope.verifiedPropertyList(Data("<?xml version=\"1.0\"?><plist><dict/></plist>".utf8)))
+        XCTAssertThrowsError(try ProfileEnvelope.verifiedPropertyList(Data([0x30, 0x80, 0x30, 0x80])))
+        XCTAssertEqual(try ProfileEnvelope.verifiedPropertyList(good)["TeamIdentifier"] as? [String], [Fixture.team])
+    }
+
+    func testBERIndefiniteLengthCMSProfileIsSupported() throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let profile = try fixture.profile(bundle: Fixture.mainID, streamingCMS: true)
+        XCTAssertEqual(try ProfileEnvelope.verifiedPropertyList(profile)["TeamIdentifier"] as? [String], [Fixture.team])
+    }
+
+    func testEntitlementNarrowingPreservesRequestedGroupsAndRejectsMissingCapabilities() throws {
+        let allowed: [String: Any] = ["application-identifier": "NEWTEAM.*", "com.apple.developer.team-identifier": "NEWTEAM",
+            "keychain-access-groups": ["NEWTEAM.*"], "get-task-allow": false,
+            "com.apple.security.application-groups": ["group.allowed", "group.extra"]]
+        let original: [String: Any] = ["application-identifier": "OLDTEAM.com.old.app", "keychain-access-groups": ["OLDTEAM.com.old.app"],
+            "com.apple.security.application-groups": ["group.allowed"]]
+        let result = try SigningEntitlements.prepare(original: original, allowed: allowed, bundleID: "com.new.app", teamID: "NEWTEAM", associatedBundleID: nil)
+        XCTAssertEqual(result["keychain-access-groups"] as? [String], ["NEWTEAM.com.new.app"])
+        XCTAssertEqual(result["com.apple.security.application-groups"] as? [String], ["group.allowed"])
+        XCTAssertThrowsError(try SigningEntitlements.prepare(original: ["com.apple.developer.networking.networkextension": ["packet-tunnel-provider"]],
+            allowed: allowed, bundleID: "com.new.app", teamID: "NEWTEAM", associatedBundleID: nil))
+        XCTAssertFalse(SigningEntitlements.allows(["group.unauthorized"], by: ["group.allowed"]))
+        XCTAssertFalse(SigningEntitlements.allows(true, by: 1))
+    }
+
+    func testPathTraversalIsRejectedBeforeSigning() throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let archive = try Archive(url: fixture.input, accessMode: .update)
+        let bytes = Data("unsafe".utf8)
+        try archive.addEntry(with: "../outside.txt", type: .file, uncompressedSize: Int64(bytes.count)) { offset, count in
+            bytes.subdata(in: Int(offset)..<Int(offset) + count)
+        }
+        XCTAssertThrowsError(try IPAEditor.inspect(fixture.input))
+    }
+
+    func testEncryptedExecutableIsRejected() throws {
+        var data = Fixture.executable()
+        Fixture.writeWord(2, at: 16, to: &data)
+        Fixture.writeWord(176, at: 20, to: &data)
+        Fixture.writeWord(0x2c, at: 184, to: &data)
+        Fixture.writeWord(24, at: 188, to: &data)
+        Fixture.writeWord(1, at: 200, to: &data)
+        XCTAssertThrowsError(try MachOSigningVerification.requireUnencrypted(data))
+    }
+
+    func testSymlinkArchiveEntryIsRejected() throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let archive = try Archive(url: fixture.input, accessMode: .update)
+        let target = Data("../../outside".utf8)
+        try archive.addEntry(with: "Payload/Main.app/link", type: .symlink, uncompressedSize: Int64(target.count)) { offset, size in
+            target.subdata(in: Int(offset)..<Int(offset) + size)
+        }
+        XCTAssertThrowsError(try IPAEditor.inspect(fixture.input))
+    }
+
+    func testOutputFileIsNeverOverwritten() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let sentinel = Data("keep existing output".utf8)
+        try sentinel.write(to: fixture.output)
+        await assertFails(fixture.request(profiles: try fixture.profiles()))
+        XCTAssertEqual(try Data(contentsOf: fixture.output), sentinel)
+    }
+
+    func testCancellationProducesNoOutput() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let request = fixture.request(profiles: try fixture.profiles())
+        let task = Task { try await SigningService.sign(request, progress: { _ in }) }
+        task.cancel()
+        do { _ = try await task.value; XCTFail("Cancelled signing must not finish successfully.") }
+        catch is CancellationError { }
+        catch { XCTFail("Expected CancellationError, got \(error)") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.output.path))
+    }
+
+    private func assertFails(_ request: LocalSigningRequest, file: StaticString = #filePath, line: UInt = #line) async {
+        do { _ = try await SigningService.sign(request, progress: { _ in }); XCTFail("Expected rejection", file: file, line: line) }
+        catch { }
+    }
+}
+
+private final class Fixture {
+    static let mainID = "com.example.signdocktest"
+    static let extensionID = mainID + ".share"
+    static let team = "TESTTEAM01"
+    let root: URL
+    let input: URL
+    let output: URL
+    let material: SavedIdentity
+    private let certificateURL: URL
+    private let keyURL: URL
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("SignDock-CI-" + UUID().uuidString, isDirectory: true)
+        input = root.appendingPathComponent("Input.ipa"); output = root.appendingPathComponent("Output.ipa")
+        certificateURL = root.appendingPathComponent("synthetic-cert.pem"); keyURL = root.appendingPathComponent("synthetic-key.pem")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let config = root.appendingPathComponent("openssl.cnf")
+        try """
+        [req]
+        distinguished_name = dn
+        x509_extensions = ext
+        prompt = no
+        [dn]
+        CN = SignDock Synthetic CI Identity
+        OU = TESTTEAM01
+        [ext]
+        basicConstraints = critical,CA:false
+        keyUsage = critical,digitalSignature
+        extendedKeyUsage = codeSigning
+        """.write(to: config, atomically: true, encoding: .utf8)
+        try Self.command(["req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", keyURL.path,
+                          "-out", certificateURL.path, "-config", config.path, "-days", "1", "-sha256"])
+        let identity = try SigningIdentity(certificatePEM: String(contentsOf: certificateURL, encoding: .utf8),
+            privateKeyPEM: String(contentsOf: keyURL, encoding: .utf8))
+        let p12 = try identity.pkcs12Representation(password: "synthetic-test-only")
+        material = SavedIdentity(pkcs12: p12, password: "synthetic-test-only", certificate: identity.certificateDER)
+        let archive = try Archive(url: input, accessMode: .create)
+        for (path, id, executable) in [("Payload/Main.app", Self.mainID, "Main"),
+                                     ("Payload/Main.app/PlugIns/Share.appex", Self.extensionID, "Share"),
+                                     ("Payload/Main.app/Frameworks/Helper.framework", "com.example.helper", "Helper")] {
+            let plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleExecutable": executable,
+                "CFBundleName": executable, "CFBundleDisplayName": executable, "CFBundleShortVersionString": "1.0",
+                "CFBundleVersion": "1", "MinimumOSVersion": "17.0", "CFBundlePackageType": path.hasSuffix("framework") ? "FMWK" : "APPL"]
+            try add(try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
+                    path: path + "/Info.plist", archive: archive)
+            var code = Self.executable()
+            if path.hasSuffix("framework") { Self.writeWord(6, at: 12, to: &code) }
+            try add(code, path: path + "/" + executable, archive: archive)
+        }
+        try add(Data("resource sealed by the parent".utf8), path: "Payload/Main.app/resource.txt", archive: archive)
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
+
+    func profile(bundle: String, expired: Bool = false, devices: [String]? = nil, streamingCMS: Bool = false,
+                 prefix: String = Fixture.team) throws -> Data {
+        var plist: [String: Any] = ["Name": "Synthetic CI ONLY", "UUID": UUID().uuidString,
+            "CreationDate": Date().addingTimeInterval(-3600), "ExpirationDate": Date().addingTimeInterval(expired ? -60 : 3600),
+            "TeamIdentifier": [Self.team], "ApplicationIdentifierPrefix": [prefix],
+            "DeveloperCertificates": [material.certificate], "ProvisionsAllDevices": devices == nil,
+            "Entitlements": ["application-identifier": prefix + "." + bundle,
+                "com.apple.developer.team-identifier": Self.team, "get-task-allow": true,
+                "keychain-access-groups": [prefix + ".*"]]]
+        if let devices { plist["ProvisionedDevices"] = devices }
+        let input = root.appendingPathComponent(UUID().uuidString + ".plist")
+        let output = root.appendingPathComponent(UUID().uuidString + ".mobileprovision")
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: input)
+        var args = ["cms", "-sign", "-binary", "-in", input.path, "-signer", certificateURL.path, "-inkey", keyURL.path,
+                    "-outform", "DER", "-out", output.path, "-nodetach", "-md", "sha256"]
+        if streamingCMS { args.append("-stream") }
+        try run(args)
+        return try Data(contentsOf: output)
+    }
+
+    func profiles() throws -> [String: Data] {
+        [Self.mainID: try profile(bundle: Self.mainID), Self.extensionID: try profile(bundle: Self.extensionID)]
+    }
+
+    func request(profiles: [String: Data], udid: String? = nil, identity: SavedIdentity? = nil) -> LocalSigningRequest {
+        LocalSigningRequest(inputURL: input, outputURL: output, identity: identity ?? material, profiles: profiles, deviceUDID: udid)
+    }
+
+    func read(_ archive: Archive, _ path: String) throws -> Data {
+        let entry = try XCTUnwrap(archive[path])
+        var data = Data()
+        let crc = try archive.extract(entry) { data.append($0) }
+        XCTAssertEqual(crc, entry.checksum)
+        return data
+    }
+
+    private func add(_ data: Data, path: String, archive: Archive) throws {
+        try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count), permissions: 0o755) { offset, size in
+            data.subdata(in: Int(offset)..<Int(offset) + size)
+        }
+    }
+
+    func run(_ args: [String]) throws { try Self.command(args) }
+    private static func command(_ args: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+        process.arguments = args
+        let output = Pipe(); process.standardOutput = output; process.standardError = output
+        try process.run()
+        let diagnostic = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw NSError(domain: "SignDockSyntheticFixture", code: Int(process.terminationStatus),
+                userInfo: [NSLocalizedDescriptionKey: String(decoding: diagnostic, as: UTF8.self)])
+        }
+    }
+
+    /// Minimal 64-bit Mach-O with a __TEXT section and spare load-command room.
+    /// It is a synthetic signing input, not an executable app for device testing.
+    static func executable() -> Data {
+        var data = Data(repeating: 0, count: 0x130)
+        let words: [(Int, UInt32)] = [(0, 0xfeedfacf), (4, 0x0100000c), (12, 2), (16, 1), (20, 152),
+            (32, 0x19), (36, 152), (64, 0x1000), (80, 0x130), (88, 7), (92, 5), (96, 1),
+            (136, 0x100), (144, 0x20), (152, 0x100), (156, 2), (168, 0x80000400)]
+        for (offset, value) in words {
+            writeWord(value, at: offset, to: &data)
+        }
+        for (offset, name) in [(40, "__TEXT"), (104, "__text"), (120, "__TEXT")] {
+            data.replaceSubrange(offset..<(offset + name.utf8.count), with: name.utf8)
+        }
+        return data
+    }
+
+    static func writeWord(_ value: UInt32, at offset: Int, to data: inout Data) {
+        for i in 0..<4 { data[offset + i] = UInt8((value >> (i * 8)) & 0xff) }
+    }
+}

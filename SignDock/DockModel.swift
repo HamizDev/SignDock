@@ -55,14 +55,16 @@ final class DockModel: ObservableObject {
         } catch { message = "Local resource could not be loaded. Reimport it." }
     }
 
-    func saveCredentials(_ input: TeamCredentials) {
+    @discardableResult
+    func saveCredentials(_ input: TeamCredentials) -> Bool {
         do {
             try input.validate()
             try Vault.save(JSONEncoder().encode(input), name: "team")
             credentials = input
             invalidateResources()
             report("Team API key saved locally.")
-        } catch { report(error.localizedDescription) }
+            return true
+        } catch { report(error.localizedDescription); return false }
     }
 
     func forgetCredentials() {

@@ -160,7 +160,7 @@ struct ProfileMetadata {
 }
 
 
-struct SavedIdentity: Codable {
+struct SavedIdentity: Codable, Sendable {
     let pkcs12: Data
     let password: String
     let certificate: Data

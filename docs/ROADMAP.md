@@ -1,17 +1,11 @@
-# Product roadmap
+# SignDock 版本范围
 
-SignDock combines conventional on-device signing with official developer resource management. Feature reference: https://www.sign.lc/ (LCSign). Independently implemented, not a clone.
+## 0.0.1 初版
 
-## Build 2: IPA workspace and manual resource workflow
-- Local IPA import, root/nested component metadata, main name/ID/version/build editing, copy-on-write archive export.
-- Optional encrypted device-only P12 and password retention; manual profile import/export; certificate and ID metadata compatibility checks.
-- Target Bundle ID handoff to the existing P8 provisioning flow. No secret upload.
-- This is not an IPA signer. Exported edits invalidate the original signature.
+按用户确认，以下均属于 0.0.1，构建号继续递增：多证书、P12/profile 导入、IPA 元数据编辑、原生本地签名、应用扩展独立签名、证书状态检测、手机安装交接、软件源、文件管理、灵动岛进度、快捷指令，以及已有的官方 Apple provisioning 流程。
 
-## Planned
-1. Audit suitable licensed on-device signing engines; verify Mach-O/CMS/DER/resource seals and profile reconciliation. Use only app packages the user is authorized to modify. Sign extensions individually with matching authorization and test installation on a registered device.
-2. Persistent workspace library, icons, localized metadata and per-extension ID mapping; matching profiles and multiple identities.
-3. Capability diff/confirmation and officially supported capabilities only; App Groups/associated services must respect the user's actual entitlements.
-4. Supported install handoff, task progress, share integration and shortcuts.
-5. Basic sandbox-local file manager and safe archive handling.
-6. Do not implement bypassing iOS trust, DRM removal, arbitrary injection, or access to other apps' protected data.
+代码与 UI 已在本批次连接。具体通过哪些测试、哪些仍需真实账号与设备，统一记录在 [QA.md](QA.md)，不以功能入口存在代替验收通过。
+
+## 后续完善
+
+真实设备兼容性与问题修复优先；后续能力是否新增版本号由实际发布计划决定。当前不会自动注册 App Groups/iCloud 容器、撤销证书或批量删除 Apple 账号资源。缺少能力时会指出具体组件与 entitlement，让用户补齐合法授权配置。

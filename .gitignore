@@ -9,5 +9,9 @@ xcuserdata/
 *.provisionprofile
 *.ipa
 .env
+.build/
+__pycache__/
+*.pyc
+artifacts/
 .env.*
 .DS_Store

@@ -1,12 +1,17 @@
 import SwiftUI
 
 @main
+@MainActor
 struct SignDockApp: App {
-    @StateObject private var model = DockModel()
+    @StateObject private var state = SignDockState.shared
 
     var body: some Scene {
         WindowGroup {
-            DockView(model: model)
+            DockView(state: state)
+                .onOpenURL { url in
+                    if url.isFileURL { Task { await state.open(url, importing: true) } }
+                    else if url.scheme == "signdock", url.host == "workspace" { state.selection = 0 }
+                }
         }
     }
 }

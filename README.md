@@ -1,36 +1,69 @@
 # SignDock
 
-Native iOS developer provisioning manager · `com.hamizdev.signdock` · 0.0.2 development.
+本地 IPA 编辑、签名与管理工具。iPhone / iPad，iOS 17+。
 
-## First testable scope
+- App：**SignDock**
+- Bundle ID：`com.hamizdev.signdock`
+- 版本：**0.0.1**，构建号独立递增
+- 原生 SwiftUI；P12 / API 私钥保存在设备钥匙串；IPA 签名在本机执行
 
-- Import a team App Store Connect P8 key; validate and save locally in Keychain.
-- Inspect a P12 signing identity and match its exact public certificate against Apple's certificate list. Optional P12/password retention in device-only Keychain, off by default.
-- Import, cache and export an existing mobileprovision (metadata checks only).
-- Import IPA, inspect main and embedded bundle IDs, edit display name, Bundle ID, version/build; export an edited archive requiring re-signing.
-- Send the edited ID to the existing automatic provisioning flow. Check manual profile certificate, expiry and explicit/wildcard identifier match.
-- List enabled registered iOS devices, select one explicitly.
-- Find an existing explicit Bundle ID, reuse a valid matching development/ad hoc profile, or create an ID/profile after confirmation.
-- Export the original Apple-returned mobileprovision; keep the last validated download in Keychain.
-- Read-only resource checks and localized diagnostics. No revocation, deletion, or automatic capability mutation.
+## 0.0.1 的功能
 
-**Not implemented yet:** on-device IPA signing/installation, IPA signing engine, extension signing, capability changes, device registration, background refresh, shortcuts, final icon. Do not assume these work. This build is a provisioning utility to test with an existing signer.
+| 功能 | 实现范围 |
+| --- | --- |
+| IPA 编辑 | 名称、Bundle ID、版本和构建号；独立组件 ID；Watch 关联 ID 同步；保留原文件 |
+| 本地签名 | RorkSign 0.6.6；Mach-O、CMS、资源封印；签后完整性验证；失败或取消不发布半成品 |
+| 扩展签名 | 主 App 和每个内嵌 App / appex 分别匹配描述文件；检查证书、团队、能力及可选 UDID |
+| 多证书 | 导入 P12、选择默认身份、重命名、删除、会话临时使用或选择保存私钥 |
+| 多描述文件 | 导入、展示、自动匹配、每个组件单独选择；支持通配与精确 App ID |
+| 证书状态 | 有效期、Security 撤销检查、ASC 账号匹配；网络失败或账号列表缺失显示无法确认 |
+| 账号自动化 | 官方团队 P8 API；复用已有证书；预览后注册 App ID / 生成或复用 profile |
+| IPA 软件源 | AltStore 风格 JSON；添加、刷新、删除、版本选择；HTTPS 下载并核对声明的元数据/哈希 |
+| 文件管理 | 原包/编辑/签名分类、持久保存、搜索、排序、重命名、分享、删除、占用统计 |
+| 手机安装 | 上传已签名 IPA 到用户配置的 HTTPS 服务，生成限时 manifest，调用 iOS 安装入口 |
+| 灵动岛 / 锁屏 | ActivityKit 显示实际阶段与进度，完成/取消/失败状态，独立 Widget Extension |
+| 快捷指令 | 打开工作区、导入 IPA、使用默认身份签名并返回 IPA 文件 |
 
-## Build
+“已签名”表示本地密码学与资源完整性检查通过，不等于 iOS 已允许或完成安装。Apple 信任、撤销、设备资格及系统版本行为最终仍由设备决定。
 
-Open `SignDock.xcodeproj` in Xcode 16+ (iOS 17+). Select the SignDock scheme and your own team under Signing & Capabilities, then run on a registered iPhone. ZIPFoundation 0.9.20 (MIT) is used for local archive operations; no server needed. For an unsigned simulator build:
+## 开始使用
 
-    xcodebuild -project SignDock.xcodeproj -scheme SignDock -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+1. 用 Xcode 16.4 或更新版本打开 `SignDock.xcodeproj`。选择自己的开发团队；主 App 与进度扩展各需要匹配的签名配置。
+2. 在**证书**页导入 P12 和描述文件，输入密码。可以仅在当前会话使用，或主动选择保存到本机钥匙串。
+3. 在**工作区**导入 IPA，填写元数据，为每个组件匹配 profile。需要自动申请时，先在设置中导入自己的团队 P8 API key 并选择设备。
+4. 点**签名并校验 IPA**。结果保存在**文件**页，可分享给其他安装工具。
+5. 需要直接发起手机安装时，按 [安装服务说明](server/README.md) 配置自己的 HTTPS 服务，再在签名结果点安装。没有配置时仍能本地签名和导出。
 
-## Test
+P12 和 mobileprovision 足够进行匹配范围内的手动签名；它们本身不授予调用 Apple 账号管理 API 的权限。App Groups、iCloud、推送等能力仍必须由相应团队的描述文件授权。
 
-1. In App Store Connect > Users and Access > Integrations, create a team API key with the minimum role that permits provisioning. Never send secrets to the project or a third party.
-2. Import the downloaded P8, enter Key ID / Issuer ID and tap Save / Test. Import your existing P12 and enter its password. By default the app stores only the public certificate. Optionally retain the P12 and password on the device.
-3. Optionally import an existing mobileprovision to see its metadata. In Resources, refresh certificates/devices. Check that the certificate is exactly matched and select your registered device.
-4. Enter an explicit Bundle ID you control, use the preview to check the proposed changes, then approve. Existing matching active profiles are preferred. If registration or profile creation fails, review Apple's status/code and do not repeatedly create resources.
-5. Export the mobileprovision and import it into your existing signer. The P12 itself remains in your possession.
-6. In Apps, import a legitimate unencrypted IPA, edit metadata, choose the automatic provisioning flow or check your manual profile, and export the edited archive. Sign it with an existing trusted signer before installing. Old signatures, entitlements, embedded profiles and localized strings are not reconciled in this preview. The original IPA remains unchanged.
+## 构建与测试
 
-The app communicates only with https://api.appstoreconnect.apple.com via an ephemeral session. No token, password, raw profile or device ID is logged or sent elsewhere. Apple API keys may have broad privileges; revoke a key in Apple's portal if compromised. This prototype only parses profile metadata; iOS/Apple signing tools remain responsible for cryptographic verification and actual installation authorization.
+```bash
+# 文件或 target 增加后重新生成提交在仓库里的工程
+python3 scripts/generate_project.py
 
-References: https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests ; https://developer.apple.com/documentation/appstoreconnectapi/profiles ; https://developer.apple.com/documentation/appstoreconnectapi/bundle-ids .
+# macOS：生成临时测试证书，执行真实签名链路与失败场景
+swift test --filter SigningServiceTests
+
+# Xcode：选择可用 iPhone 模拟器并执行 SignDock scheme 的 Test
+xcodebuild -project SignDock.xcodeproj -scheme SignDock -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO test
+
+# Linux/macOS：可选安装服务
+python3 -m unittest discover -s server -p 'test_*.py' -v
+```
+
+GitHub Actions 分别执行 macOS 签名测试、iOS 模拟器测试、安装服务测试和 iPhone Release 构建。构建产物为**未签名 IPA**，需要用自己的开发者身份为主 App 和 `com.hamizdev.signdock.progress` 扩展签名后安装。
+
+测试使用临时生成的自签材料，独立检查 CMS、资源封印、组件 profile 和错误输入；不会使用用户证书，不代表 Apple 安装授权。当前精确验证状态、未覆盖的真机项目见 [QA](docs/QA.md)。
+
+## 数据与边界
+
+- P12、密码、团队 P8、安装服务令牌使用 `WhenUnlockedThisDeviceOnly` Keychain，不同步到 iCloud。
+- 证书页可明确保留私钥；临时身份在进程退出后需要重新导入。密码不写日志。
+- IPA 文件放在 SignDock 自己的 Documents / IPAs，可在“文件”App 浏览；文件索引和软件源缓存在 Application Support。
+- 软件源下载只发送普通 HTTPS 请求；服务端提供的 SHA-256 一致不代表发布者可信。
+- 安装功能会在用户确认后上传签好的 IPA（包含公开签名证书/描述文件），不会上传独立 P12、密码或 API 私钥。
+- 源 IPA 最大 2 GB；文件导入展开总量上限 8 GB，签名展开上限 4 GB，单个可执行文件上限 512 MB。含符号链接、损坏结构、加密可执行文件、仅有 DER 权限且不能保留原能力的包会明确拒绝。
+- 当前工具链验证基线为 Xcode 16.4 / iOS 18.5 模拟器；后续系统、真实 Apple 身份、后台限制、快捷指令系统交接、灵动岛和安装信任需要真机验收。
+
+第三方代码与许可见 [THIRD_PARTY_NOTICES](docs/THIRD_PARTY_NOTICES.md)，应用包中也包含完整通知。

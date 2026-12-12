@@ -1,0 +1,32 @@
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    environment:
+      SIGNDOCK_PUBLIC_URL: https://${SIGNDOCK_DOMAIN:?Set a DNS name}
+      SIGNDOCK_TOKEN: ${SIGNDOCK_TOKEN:?Set a random access token}
+      SIGNDOCK_TTL: 900
+    volumes:
+      - packages:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SIGNDOCK_DOMAIN: ${SIGNDOCK_DOMAIN:?Set a DNS name}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [relay]
+volumes:
+  packages:
+  caddy_data:
+  caddy_config:
