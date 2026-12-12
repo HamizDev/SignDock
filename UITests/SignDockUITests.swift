@@ -57,7 +57,7 @@ final class SignDockUITests: XCTestCase {
                 XCTAssertTrue(add.waitForExistence(timeout: 5))
                 XCTAssertFalse(add.isEnabled, "An empty source address must not start a network request.")
                 capture("05-add-source-zh-Hans-\(name)", in: app, expectedAppearance: appearance)
-                dismissSourceSheet(in: app)
+                verifySourceSheetCanCloseAndReopen(in: app)
             } else if destination.screen == "screen.settings" {
                 tap(app.buttons["settings.install-service"])
                 assertScreen("screen.install-settings", title: "安装服务", in: app)
@@ -120,7 +120,7 @@ final class SignDockUITests: XCTestCase {
         tap(app.buttons["action.add-source"])
         assertScreen("screen.add-source", title: "添加软件源", in: app)
         capture("ax-04-add-source-zh-Hans-maximum-text-reduced-transparency", in: app, expectedAppearance: .light)
-        dismissSourceSheet(in: app)
+        verifySourceSheetCanCloseAndReopen(in: app)
     }
 
     // Official English and simplified Chinese Settings labels; no language override.
@@ -138,8 +138,12 @@ final class SignDockUITests: XCTestCase {
         let displayBar = settings.navigationBars.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", displayTextLabels as NSArray, displayTextLabels as NSArray)).firstMatch
         if displayBar.exists { return }
         let accessibilityBar = settings.navigationBars.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", accessibilityLabels as NSArray, accessibilityLabels as NSArray)).firstMatch
-        if !accessibilityBar.exists { try settingsControl(accessibilityLabels, in: settings).tap() }
-        try settingsControl(displayTextLabels, in: settings).tap()
+        if !accessibilityBar.exists {
+            try settingsControl(accessibilityLabels, type: .button, in: settings).tap()
+        }
+        // At maximum text size the Settings cell and its actual button are
+        // separate AX elements. Tapping the cell did not navigate during teardown.
+        try settingsControl(displayTextLabels, type: .button, in: settings).tap()
         guard displayBar.waitForExistence(timeout: 5) else {
             capture("ax-settings-navigation-failure", in: settings)
             throw SettingsFailure.missingControl("Display & Text Size navigation")
@@ -214,6 +218,37 @@ final class SignDockUITests: XCTestCase {
     }
 
     @MainActor
+    private func verifySourceSheetCanCloseAndReopen(in app: XCUIApplication) {
+        dismissSourceSheet(in: app)
+        let addSource = app.navigationBars["软件源"].buttons["action.add-source"]
+        guard addSource.waitForExistence(timeout: 5), addSource.isEnabled else {
+            capture("failure-source-reopen-control", in: app)
+            XCTFail("The source navigation bar must contain an enabled Add Source button.")
+            return
+        }
+        let frame = addSource.frame
+        guard !frame.isEmpty, app.windows.firstMatch.frame.contains(frame) else {
+            capture("failure-source-reopen-frame", in: app)
+            XCTFail("The Add Source button must have a visible, on-screen frame.")
+            return
+        }
+        if addSource.isHittable {
+            addSource.tap()
+        } else {
+            // The recorded dark run showed a visible button with no modal, while
+            // the broad AX query failed. Make one tap in this live scoped frame.
+            addSource.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        guard app.navigationBars["添加软件源"].waitForExistence(timeout: 5) else {
+            capture("failure-source-reopen", in: app)
+            XCTFail("Add Source must reopen after cancellation.")
+            return
+        }
+        assertScreen("screen.add-source", title: "添加软件源", in: app)
+        dismissSourceSheet(in: app)
+    }
+
+    @MainActor
     private func dismissSourceSheet(in app: XCUIApplication) {
         let navigation = app.navigationBars["添加软件源"]
         tap(navigation.buttons["取消"])
@@ -223,8 +258,6 @@ final class SignDockUITests: XCTestCase {
         if !dismissed { capture("failure-add-source-dismissal", in: app) }
         XCTAssertTrue(dismissed, "Cancel must dismiss the Add Source sheet.")
         assertScreen("screen.sources", title: "软件源", in: app)
-        XCTAssertTrue(waitFor(app.buttons["action.add-source"], matching: "hittable == true"),
-                      "The source screen must be interactive after cancellation.")
     }
 
     @MainActor

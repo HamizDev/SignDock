@@ -41,8 +41,14 @@ jobs:
           if-no-files-found: ignore
   simulator:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    name: simulator-${{ matrix.scenario }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        scenario: [unit, light, dark, accessibility]
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -50,8 +56,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: DerivedData
-          key: simulator-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-${{ github.sha }}
-          restore-keys: simulator-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-
+          key: simulator-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-${{ matrix.scenario }}-${{ github.sha }}
+          restore-keys: |
+            simulator-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-${{ matrix.scenario }}-
+            simulator-${{ runner.arch }}-xcode27.2-${{ hashFiles('Package.resolved', 'Vendor/rork-sign/Package.swift') }}-
       - name: Verify Liquid Glass SDK
         run: |
           xcodebuild -version
@@ -73,6 +81,8 @@ jobs:
           print('Visual verification device:', phones[0]['name'], 'iOS 27.2')
           PY
           xcrun simctl help ui > artifacts/simctl-ui-help.txt 2>&1
+      - name: Prepare simulator runtime before testing
+        run: xcrun simctl bootstatus "$SIGNDOCK_SIM_ID" -b
       - name: Resolve Xcode graph without changing dependency pins
         run: |
           xcodebuild -resolvePackageDependencies -project SignDock.xcodeproj -scheme SignDock -derivedDataPath DerivedData
@@ -81,17 +91,13 @@ jobs:
         id: simulator_build
         run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData build-for-testing
       - name: Run app and real Keychain tests
-        if: always() && steps.simulator_build.outcome == 'success'
+        if: always() && steps.simulator_build.outcome == 'success' && matrix.scenario == 'unit'
         run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData -only-testing:SignDockTests -resultBundlePath artifacts/SignDockTests.xcresult test-without-building
-      - name: Verify native light appearance
-        if: always() && steps.simulator_build.outcome == 'success'
-        run: bash scripts/run_ui_verification.sh light
-      - name: Verify native dark appearance
-        if: always() && steps.simulator_build.outcome == 'success'
-        run: bash scripts/run_ui_verification.sh dark
-      - name: Verify maximum text and reduced transparency
-        if: always() && steps.simulator_build.outcome == 'success'
-        run: bash scripts/run_ui_verification.sh accessibility
+      - name: Verify native appearance and accessibility
+        if: always() && steps.simulator_build.outcome == 'success' && matrix.scenario != 'unit'
+        env:
+          SIGNDOCK_UI_SCENARIO: ${{ matrix.scenario }}
+        run: bash scripts/run_ui_verification.sh "$SIGNDOCK_UI_SCENARIO"
       - name: Record native simulator entitlements
         if: always()
         run: |
@@ -111,7 +117,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: SignDock-simulator-verification
+          name: SignDock-simulator-${{ matrix.scenario }}-verification
           path: |
             artifacts
             SignDock.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
