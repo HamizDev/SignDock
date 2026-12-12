@@ -1,4 +1,4 @@
-name: SignDock compile check
+name: SignDock build
 on:
   push:
     branches: [main, 'feat/**']
@@ -7,12 +7,31 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  simulator:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Xcode version
-        run: xcodebuild -version
-      - name: Build without credentials
+      - run: xcodebuild -version
+      - name: Compile simulator
         run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
+  unsigned-ipa:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for physical iPhone
+        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          mkdir -p build/Payload
+          ditto DerivedData/Build/Products/Release-iphoneos/SignDock.app build/Payload/SignDock.app
+          cd build
+          zip -qry SignDock-0.0.1-unsigned.ipa Payload
+          unzip -t SignDock-0.0.1-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SignDock-0.0.1-unsigned-ipa
+          path: build/SignDock-0.0.1-unsigned.ipa
+          if-no-files-found: error
