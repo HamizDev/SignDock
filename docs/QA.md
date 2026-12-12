@@ -1,5 +1,18 @@
 # SignDock 0.0.1 验证记录
 
+## Build 6 证书导入和签名能力
+
+- 针对系统选择器中 P12 和描述文件置灰的反馈，使用独立的文件选择器并允许具体类型和通用项目。选择后再按扩展名判断类型并校验内容。缺少文件大小时按实际读取量执行上限检查。文件夹模式只列出当前目录的候选文件，点击某份文件后才读取内容。
+- 证书详情按叶证书 DER 与描述文件的 `DeveloperCertificates` 对应。各份授权单独展示，过期文件保留提示。描述文件详情可独立查看 `Entitlements`，支持查找原始键、值和可读说明。页面用于查看元数据，签名时的 CMS、组件和授权校验仍由签名引擎执行。
+- [构建与验证](https://github.com/HamizDev/SignDock/actions/runs/49019055141)使用 Xcode 27.2。macOS 上 14 项签名测试和安装服务的 6 项测试通过。
+- [未签名 IPA](https://github.com/HamizDev/SignDock/actions/runs/49019055141/artifacts/16635452603)由 [01a6e2d](https://github.com/HamizDev/SignDock/commit/01a6e2d83c17489a0ab90e391154f84daa3798b0) 构建，共 6,790,705 字节。主应用和进度扩展均为 0.0.1 (6)，需要各自的签名配置。SHA-256 为 `d0f04e7490405d2f1ca9e4a94fb6604c619652f73b691a9170f1b1f3e8f8593e`。已核对 ZIP 完整性、两个 Bundle ID、arm64、iOS 17.0 最低版本、iOS 27.2 SDK 及 3 个 App Intent 和 3 个 App Shortcut 元数据。安装包中没有测试身份和描述文件。
+- [iPhone 18 Pro 单元测试](https://github.com/HamizDev/SignDock/actions/runs/49019055141/artifacts/16636418310)共 42 项通过。新增 6 项覆盖两种文件入口的类型声明、扩展名、非递归目录读取、大小上限和临时副本清理、精确关联及权限值和搜索。
+- iOS 27.2 模拟器[浅色](https://github.com/HamizDev/SignDock/actions/runs/49019055141/artifacts/16636298162)和[深色](https://github.com/HamizDev/SignDock/actions/runs/49019055141/artifacts/16636493611)各通过 2 项界面测试。每轮在模拟器本机的 SignDock 文件夹放入一对临时生成的自签名 P12 和配套的测试描述文件。实测打开“从文件夹导入”，选择 P12，确认导入，再选描述文件。通过描述文件详情与证书详情分别查看“签名能力”，均核对了 `aps-environment` 的 `development` 值。已检查两个配色下的文件列表、证书详情及能力页截图。
+- [辅助功能](https://github.com/HamizDev/SignDock/actions/runs/49019055141/artifacts/16636207743)的系统脚本仍未进入“显示与文字大小”，该项计入失败。已查看最大系统字号与增强对比度下的工作区、证书页、软件源截图，三个证书导入入口均可辨认。降低透明度与恢复原设置仍未验证。
+- [iPad Pro 11 英寸（M5）](https://github.com/HamizDev/SignDock/actions/runs/49019055141/artifacts/16636898858)在 iPadOS 27.2 模拟器的导航用例通过。已检查工作区、证书与软件源的自适应布局截图。
+
+本轮共 **67 项通过、1 项失败**。测试文件只用于展示和匹配元数据，未获 Apple 签发。还需在真机检验用户原始位置的单文件置灰问题、外部文件夹授权、iCloud 和第三方文件提供方的下载行为，以及真实证书、主程序和扩展的安装授权。
+
 ## Build 5 软件源独立入口
 
 - [应用提交 8b985af](https://github.com/HamizDev/SignDock/commit/8b985af85f98f25a0f090a8e7c41832832578d75)将导航选择从数字改为标签名称，避免标签重排影响导入和快捷指令的工作区跳转。iPhone 左侧依次为工作区、文件、证书、设置。iOS 27 使用原生 `.prominent` 将软件源单独放在右侧。iOS 26 的 iPhone 使用 `.search` 位置，早期系统保留相同顺序。
