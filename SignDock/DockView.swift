@@ -18,6 +18,8 @@ struct DockView: View {
     @ObservedObject var model: DockModel
     @State private var importKind: ImportKind = .p8
     @State private var importing = false
+    @State private var selection = 0
+    @State private var retainIdentity = false
     @State private var exporting = false
     @State private var document: ProfileDocument?
     @State private var pem = ""
@@ -29,15 +31,17 @@ struct DockView: View {
     @State private var localError = ""
 
     var body: some View {
-        TabView {
+        TabView(selection: $selection) {
+            NavigationStack { WorkspaceView(model: model, selection: $selection) }
+                .tabItem { Label("Apps", systemImage: "square.stack") }.tag(0)
             NavigationStack { account }
-                .tabItem { Label("Account", systemImage: "person.crop.circle") }
+                .tabItem { Label("Account", systemImage: "person.crop.circle") }.tag(1)
             NavigationStack { resources }
-                .tabItem { Label("Resources", systemImage: "rectangle.stack") }
+                .tabItem { Label("Resources", systemImage: "rectangle.stack") }.tag(2)
             NavigationStack { provisioning }
-                .tabItem { Label("Profiles", systemImage: "checkmark.seal") }
+                .tabItem { Label("Profiles", systemImage: "checkmark.seal") }.tag(3)
             NavigationStack { diagnostics }
-                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tabItem { Label("Settings", systemImage: "gearshape") }.tag(4)
         }
         .tint(.indigo)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
@@ -115,13 +119,18 @@ struct DockView: View {
                 Button { choose(.p12) } label: { Label(p12 == nil ? "Import existing .p12" : "P12 selected", systemImage: "key.viewfinder") }
                 if let p12 {
                     SecureField("P12 password", text: $password)
+                    Toggle("Keep P12 and password on this device", isOn: $retainIdentity)
                     Button("Inspect and match certificate") {
-                        model.importCertificate(p12, password: password)
+                        model.importCertificate(p12, password: password, retain: retainIdentity)
                         self.p12 = nil
                         password = ""
                     }
                 }
-                Text("This preview stores the public certificate only. Keep your original P12 and password for signing.").font(.caption).foregroundStyle(.secondary)
+                if model.retainedIdentity {
+                    Label("P12 retained in Keychain", systemImage: "lock.shield")
+                    Button("Forget saved P12", role: .destructive) { model.forgetManualIdentity() }
+                }
+                Text("P12 retention is optional, device-only and not synced. Keep your original credentials.").font(.caption).foregroundStyle(.secondary)
             }
             status
         }
@@ -142,6 +151,12 @@ struct DockView: View {
                     DisclosureGroup("Entitlement keys") {
                         ForEach(p.entitlementKeys, id: \.self) { Text($0).font(.caption.monospaced()) }
                     }
+                }
+                if let data = model.importedProfileData {
+                    Button { document = ProfileDocument(data: data); exporting = true } label: {
+                        Label("Export imported profile", systemImage: "square.and.arrow.up")
+                    }
+                    Button("Remove imported profile", role: .destructive) { model.forgetImportedProfile() }
                 }
                 Text("Imported profile information is a metadata preview, not a verification of its CMS signature.").font(.caption).foregroundStyle(.secondary)
             }
@@ -216,13 +231,13 @@ struct DockView: View {
     private var diagnostics: some View {
         Form {
             Section("Version") {
-                LabeledContent("SignDock", value: "0.0.1")
-                Text("Provisioning preview · IPA signing and installation are not implemented.").foregroundStyle(.secondary)
+                LabeledContent("SignDock", value: "0.0.2 (2)")
+                Text("IPA editor and provisioning preview · Re-signing and installation are not implemented.").foregroundStyle(.secondary)
             }
             Section("Privacy") {
                 Label("Device-only Keychain", systemImage: "lock.shield")
                 Label("Official Apple API only", systemImage: "network")
-                Text("No automatic deletion, revocation or capability changes. No private signing key is retained.").font(.caption).foregroundStyle(.secondary)
+                Text("No automatic deletion, revocation or capability changes. P12 retention is opt-in and device-only.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Session activity") {
                 if model.logs.isEmpty { Text("No activity yet.").foregroundStyle(.secondary) }

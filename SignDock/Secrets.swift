@@ -158,3 +158,22 @@ struct ProfileMetadata {
             (expectedTeam.isEmpty || !Set(teamIDs).isDisjoint(with: expectedTeam))
     }
 }
+
+
+struct SavedIdentity: Codable {
+    let pkcs12: Data
+    let password: String
+    let certificate: Data
+}
+
+extension ProfileMetadata {
+    // Metadata compatibility only. Does not establish installation authorization.
+    func allows(bundle: String, certificate: Data) -> Bool {
+        guard let separator = applicationID.firstIndex(of: "."), expiration > Date(),
+              certificates.contains(certificate), IPAEditor.validBundle(bundle) else { return false }
+        let pattern = String(applicationID[applicationID.index(after: separator)...])
+        if pattern == "*" { return true }
+        if pattern.hasSuffix(".*") { return bundle.hasPrefix(String(pattern.dropLast())) }
+        return pattern == bundle
+    }
+}

@@ -1,0 +1,171 @@
+import Foundation
+import ZIPFoundation
+
+struct IPAInfo: Sendable {
+    struct Component: Identifiable, Sendable {
+        let path: String
+        let bundle: String
+        var id: String { path }
+    }
+    let filename: String
+    let name: String
+    let bundle: String
+    let version: String
+    let build: String
+    let minimumOS: String
+    let components: [Component]
+    let size: Int64
+}
+
+enum IPAEditor {
+    private static let limit = 2_000_000_000
+    private static let plistLimit = 4_000_000
+    static func validBundle(_ id: String) -> Bool {
+        id.count <= 155 && id.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", options: .regularExpression) != nil
+    }
+    private static func read(_ archive: Archive, path: String) throws -> [String: Any] {
+        guard let entry = archive[path], entry.type == .file, entry.uncompressedSize <= plistLimit else {
+            throw DockError.invalid("Missing or oversized Info.plist.")
+        }
+        var data = Data()
+        let checksum = try archive.extract(entry) { chunk in
+            guard data.count + chunk.count <= plistLimit else { throw DockError.invalid("Oversized plist.") }
+            data.append(chunk)
+        }
+        guard checksum == entry.checksum,
+              let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
+            throw DockError.invalid("Invalid plist or archive checksum.")
+        }
+        return plist
+    }
+
+    private static func inspectArchive(_ archive: Archive, filename: String, size: Int64) throws -> IPAInfo {
+        var seen = Set<String>()
+        var plists: [String] = []
+        for entry in archive {
+            let p = entry.path
+            let clean = p.hasSuffix("/") ? String(p.dropLast()) : p
+            let parts = clean.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard seen.count < 150_000, p.utf8.count <= 2048, !p.contains("\\"), !p.contains("\0"),
+                  !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
+                  seen.insert(clean.precomposedStringWithCanonicalMapping.lowercased()).inserted else {
+                throw DockError.invalid("Archive contains unsafe or duplicate paths.")
+            }
+            // Never extract arbitrary entries onto the file system. Refuse links in this preview.
+            guard entry.type != .symlink else { throw DockError.invalid("Archives containing symbolic links are not supported.") }
+            if parts.count >= 3, parts.first == "Payload", parts[1].hasSuffix(".app"),
+               parts.last == "Info.plist",
+               parts.dropLast().last.map({ $0.hasSuffix(".app") || $0.hasSuffix(".appex") }) == true {
+                plists.append(p)
+            }
+        }
+        let roots = plists.filter { $0.split(separator: "/").count == 3 }
+        guard roots.count == 1, let root = roots.first, plists.count <= 128 else {
+            throw DockError.invalid("IPA must contain exactly one main app and at most 127 embedded components.")
+        }
+        let info = try read(archive, path: root)
+        guard let bundle = info["CFBundleIdentifier"] as? String, validBundle(bundle) else {
+            throw DockError.invalid("Missing or invalid main Bundle ID.")
+        }
+        let name = info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? filename
+        var components = [IPAInfo.Component(path: root, bundle: bundle)]
+        for path in plists.sorted() where path != root {
+            let p = try read(archive, path: path)
+            guard let id = p["CFBundleIdentifier"] as? String, validBundle(id) else {
+                throw DockError.invalid("An embedded component has an invalid Bundle ID.")
+            }
+            components.append(.init(path: path, bundle: id))
+        }
+        return IPAInfo(filename: filename, name: name, bundle: bundle,
+                       version: info["CFBundleShortVersionString"] as? String ?? "—",
+                       build: info["CFBundleVersion"] as? String ?? "—",
+                       minimumOS: info["MinimumOSVersion"] as? String ?? "—",
+                       components: components, size: size)
+    }
+
+    static func inspect(_ url: URL) throws -> IPAInfo {
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= limit else { throw DockError.invalid("Unsupported IPA size (maximum 2 GB).") }
+        return try inspectArchive(Archive(url: url, accessMode: .read), filename: url.lastPathComponent, size: Int64(size))
+    }
+
+    static func importIPA(_ url: URL, into directory: URL) throws -> (URL, IPAInfo) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let info = try inspect(url)
+        let local = directory.appendingPathComponent("Original.ipa")
+        try FileManager.default.copyItem(at: url, to: local)
+        return (local, try inspectArchive(Archive(url: local, accessMode: .read), filename: info.filename, size: info.size))
+    }
+
+    private static func replacement(_ id: String, old: String, new: String) -> String {
+        id == old ? new : (id.hasPrefix(old + ".") ? new + id.dropFirst(old.count) : id)
+    }
+
+    private static func updateWatchReferences(_ plist: inout [String: Any], old: String, new: String) {
+        for key in ["WKCompanionAppBundleIdentifier", "WKAppBundleIdentifier"] {
+            if let value = plist[key] as? String { plist[key] = replacement(value, old: old, new: new) }
+        }
+        if var ext = plist["NSExtension"] as? [String: Any],
+           var attrs = ext["NSExtensionAttributes"] as? [String: Any] {
+            for key in ["WKCompanionAppBundleIdentifier", "WKAppBundleIdentifier"] {
+                if let value = attrs[key] as? String { attrs[key] = replacement(value, old: old, new: new) }
+            }
+            ext["NSExtensionAttributes"] = attrs
+            plist["NSExtension"] = ext
+        }
+    }
+
+    static func edit(_ source: URL, output: URL, bundle: String, name: String,
+                     version: String, build: String) throws -> IPAInfo {
+        let info = try inspect(source)
+        guard validBundle(bundle), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              name.count <= 128, version.range(of: "^[0-9]+(\\.[0-9]+){0,2}$", options: .regularExpression) != nil,
+              build.range(of: "^[0-9]+(\\.[0-9]+){0,2}$", options: .regularExpression) != nil,
+              version.count <= 32, build.count <= 32 else { throw DockError.invalid("Invalid edited application metadata.") }
+        let mapped = info.components.map { replacement($0.bundle, old: info.bundle, new: bundle) }
+        guard mapped.allSatisfy(validBundle), Set(mapped).count == mapped.count else {
+            throw DockError.invalid("Conflicting or invalid component identifiers.")
+        }
+        guard bundle == info.bundle || info.components.dropFirst().allSatisfy({ $0.bundle.hasPrefix(info.bundle + ".") }) else {
+            throw DockError.invalid("Embedded component has an unrelated Bundle ID. Edit is blocked until per-component mapping is available.")
+        }
+        try FileManager.default.copyItem(at: source, to: output)
+        do {
+            let archive = try Archive(url: output, accessMode: .update)
+            for (index, component) in info.components.enumerated() {
+                var plist = try read(archive, path: component.path)
+                plist["CFBundleIdentifier"] = mapped[index]
+                updateWatchReferences(&plist, old: info.bundle, new: bundle)
+                if index == 0 {
+                    plist["CFBundleDisplayName"] = name
+                    plist["CFBundleName"] = name
+                    plist["CFBundleShortVersionString"] = version
+                    plist["CFBundleVersion"] = build
+                }
+                let bytes = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+                guard let entry = archive[component.path] else { throw DockError.invalid("Missing component.") }
+                try archive.remove(entry)
+                try archive.addEntry(with: component.path, type: .file, uncompressedSize: Int64(bytes.count), compressionMethod: .deflate) { position, size in
+                    let start = Int(position)
+                    return bytes.subdata(in: start..<start + size)
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw error
+        }
+        do {
+            let verified = try inspect(output)
+            guard verified.bundle == bundle, verified.name == name,
+                  verified.version == version, verified.build == build,
+                  Set(verified.components.map(\.bundle)) == Set(mapped) else {
+                throw DockError.invalid("Edited archive verification failed.")
+            }
+            return verified
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw error
+        }
+    }
+}

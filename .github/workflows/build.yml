@@ -28,10 +28,10 @@ jobs:
           mkdir -p build/Payload
           ditto DerivedData/Build/Products/Release-iphoneos/SignDock.app build/Payload/SignDock.app
           cd build
-          zip -qry SignDock-0.0.1-unsigned.ipa Payload
-          unzip -t SignDock-0.0.1-unsigned.ipa
+          zip -qry SignDock-0.0.2-unsigned.ipa Payload
+          unzip -t SignDock-0.0.2-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: SignDock-0.0.1-unsigned-ipa
-          path: build/SignDock-0.0.1-unsigned.ipa
+          name: SignDock-0.0.2-unsigned-ipa
+          path: build/SignDock-0.0.2-unsigned.ipa
           if-no-files-found: error

@@ -21,6 +21,8 @@ final class DockModel: ObservableObject {
     @Published var credentials: TeamCredentials?
     @Published var localCert: LocalCertificate?
     @Published var importedProfile: ProfileMetadata?
+    @Published var retainedIdentity = false
+    @Published var importedProfileData: Data?
     @Published var remoteCert: Resource?
     @Published var devices: [Resource] = []
     @Published var selectedDevice = ""
@@ -38,6 +40,14 @@ final class DockModel: ObservableObject {
                 credentials = try JSONDecoder().decode(TeamCredentials.self, from: data)
             }
             if let data = try Vault.load("certificate") { localCert = LocalCertificate(data: data) }
+            if let bytes = try Vault.load("manualIdentity") {
+                let saved = try JSONDecoder().decode(SavedIdentity.self, from: bytes)
+                retainedIdentity = saved.certificate == localCert?.data
+            }
+            if let bytes = try Vault.load("manualProfile") {
+                importedProfile = try ProfileMetadata(bytes)
+                importedProfileData = bytes
+            }
             if let data = try Vault.load("lastProfile") {
                 result = try ProfileMetadata(data)
                 resultData = data
@@ -64,21 +74,50 @@ final class DockModel: ObservableObject {
         } catch { report(error.localizedDescription) }
     }
 
-    func importCertificate(_ data: Data, password: String) {
+    func importCertificate(_ data: Data, password: String, retain: Bool = false) {
         do {
             let cert = try LocalCertificate.inspect(p12: data, password: password)
+            if retain {
+                guard data.count <= 100_000 else { throw DockError.invalid("P12 too large for local credential storage.") }
+                let saved = SavedIdentity(pkcs12: data, password: password, certificate: cert.data)
+                try Vault.save(JSONEncoder().encode(saved), name: "manualIdentity")
+            } else {
+                try Vault.remove("manualIdentity")
+            }
             try Vault.save(cert.data, name: "certificate")
+            retainedIdentity = retain
             localCert = cert
             invalidateResources()
-            report("Public certificate imported. Private P12 and password not saved.")
+            report(retain ? "Signing identity saved in device-only Keychain." : "Public certificate imported. Private P12 and password not saved.")
         } catch { report(error.localizedDescription) }
     }
 
     func importProfile(_ data: Data) {
         do {
-            importedProfile = try ProfileMetadata(data)
+            let metadata = try ProfileMetadata(data)
+            try Vault.save(data, name: "manualProfile")
+            importedProfile = metadata
+            importedProfileData = data
             plan = nil
             report("Profile metadata read locally.")
+        } catch { report(error.localizedDescription) }
+    }
+
+    func forgetManualIdentity() {
+        do {
+            try Vault.remove("manualIdentity")
+            retainedIdentity = false
+            report("Stored P12 and password removed locally.")
+        } catch { report(error.localizedDescription) }
+    }
+
+    func forgetImportedProfile() {
+        do {
+            try Vault.remove("manualProfile")
+            importedProfile = nil
+            importedProfileData = nil
+            plan = nil
+            report("Imported profile removed locally.")
         } catch { report(error.localizedDescription) }
     }
 
