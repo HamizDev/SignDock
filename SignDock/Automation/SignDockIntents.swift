@@ -6,7 +6,7 @@ struct OpenSignDockIntent: AppIntent {
     static let description = IntentDescription("打开本地 IPA 编辑和签名工作区。")
     static let openAppWhenRun = true
     @MainActor func perform() async throws -> some IntentResult {
-        SignDockState.shared.selection = 0
+        SignDockState.shared.selection = .workspace
         return .result()
     }
 }
@@ -22,7 +22,7 @@ struct ImportIPAIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let url = file.fileURL else { throw DockError.invalid("请选择“文件”App 中的 IPA 文件。") }
         let state = SignDockState.shared
-        state.selection = 0
+        state.selection = .workspace
         guard await state.workspace.open(url, library: state.library, importing: true) else {
             throw DockError.invalid(state.workspace.message)
         }
@@ -42,7 +42,7 @@ struct SignIPAIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> & ProvidesDialog {
         guard let url = file.fileURL else { throw DockError.invalid("请选择“文件”App 中的 IPA 文件。") }
         let state = SignDockState.shared
-        state.selection = 0
+        state.selection = .workspace
         let item = try await state.workspace.signFromShortcut(url, newBundle: bundleIdentifier, udid: deviceUDID,
                                                               certificates: state.certificates, library: state.library)
         let result = IntentFile(fileURL: try state.library.fileURL(for: item), filename: item.fileName, type: .data)

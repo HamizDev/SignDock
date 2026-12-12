@@ -74,24 +74,33 @@ struct DockView: View {
         } message: { Text(localError) }
     }
 
+    @available(iOS 18.0, *)
+    private var sourcesRole: TabRole? {
+        if #available(iOS 27.0, *) { return .prominent }
+        // On iOS 26 phones the source catalog can use the detached search slot.
+        // Search stays inside a source's app list, never on the root TabView.
+        if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone { return .search }
+        return nil
+    }
+
     @ViewBuilder
     private var navigation: some View {
         if #available(iOS 18.0, *) {
             TabView(selection: $state.selection) {
-                Tab("工作区", systemImage: "signature", value: 0) { workspacePage }
-                Tab("文件", systemImage: "folder", value: 1) { filesPage }
-                Tab("证书", systemImage: "checkmark.seal", value: 2) { certificatesPage }
-                Tab("软件源", systemImage: "square.stack.3d.up", value: 3) { sourcesPage }
-                Tab("设置", systemImage: "gearshape", value: 4) { settingsPage }
+                Tab("工作区", systemImage: "signature", value: DockTab.workspace) { workspacePage }
+                Tab("文件", systemImage: "folder", value: DockTab.files) { filesPage }
+                Tab("证书", systemImage: "checkmark.seal", value: DockTab.certificates) { certificatesPage }
+                Tab("设置", systemImage: "gearshape", value: DockTab.settings) { settingsPage }
+                Tab("软件源", systemImage: "square.stack.3d.up", value: DockTab.sources, role: sourcesRole) { sourcesPage }
             }
             .tabViewStyle(.sidebarAdaptable)
         } else {
             TabView(selection: $state.selection) {
-                workspacePage.tabItem { Label("工作区", systemImage: "signature") }.tag(0)
-                filesPage.tabItem { Label("文件", systemImage: "folder") }.tag(1)
-                certificatesPage.tabItem { Label("证书", systemImage: "checkmark.seal") }.tag(2)
-                sourcesPage.tabItem { Label("软件源", systemImage: "square.stack.3d.up") }.tag(3)
-                settingsPage.tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
+                workspacePage.tabItem { Label("工作区", systemImage: "signature") }.tag(DockTab.workspace)
+                filesPage.tabItem { Label("文件", systemImage: "folder") }.tag(DockTab.files)
+                certificatesPage.tabItem { Label("证书", systemImage: "checkmark.seal") }.tag(DockTab.certificates)
+                settingsPage.tabItem { Label("设置", systemImage: "gearshape") }.tag(DockTab.settings)
+                sourcesPage.tabItem { Label("软件源", systemImage: "square.stack.3d.up") }.tag(DockTab.sources)
             }
         }
     }
@@ -248,7 +257,7 @@ struct DockView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("关于") {
-                LabeledContent("版本", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "4") + ")")
+                LabeledContent("版本", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—") + ")")
                 Text("签名身份和账号密钥保存在本机钥匙串。软件源只在添加或下载时访问；安装服务只接收你确认上传的 IPA。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Link("项目与第三方开源许可", destination: URL(string: "https://github.com/HamizDev/SignDock/blob/feat/0.0.1-provisioning/docs/THIRD_PARTY_NOTICES.md")!)

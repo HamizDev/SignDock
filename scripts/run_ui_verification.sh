@@ -4,7 +4,7 @@ set -euo pipefail
 # Use the selected simulator's public settings before the test runner launches.
 # XCUIDevice.appearance can read back a requested style before the rendered app
 # changes, so each appearance gets a fresh invocation and retained screenshots.
-scenario="${1:?Expected light, dark or accessibility}"
+scenario="${1:?Expected light, dark, tablet or accessibility}"
 simulator_id="${SIGNDOCK_SIM_ID:?Select a simulator before running UI verification}"
 
 case "$scenario" in
@@ -18,6 +18,11 @@ case "$scenario" in
     content_size=large
     test_name=testNavigationInDarkAppearance
     ;;
+  tablet)
+    appearance=light
+    content_size=large
+    test_name=testTabletNavigation
+    ;;
   accessibility)
     appearance=light
     content_size=accessibility-extra-extra-extra-large
@@ -29,20 +34,30 @@ esac
 xcrun simctl bootstatus "$simulator_id" -b
 previous_appearance="$(xcrun simctl ui "$simulator_id" appearance)"
 previous_content_size="$(xcrun simctl ui "$simulator_id" content_size)"
+previous_contrast="$(xcrun simctl ui "$simulator_id" increase_contrast)"
+contrast=disabled
+if [[ "$scenario" == accessibility ]]; then contrast=enabled; fi
 restore_settings() {
   xcrun simctl ui "$simulator_id" appearance "$previous_appearance"
   xcrun simctl ui "$simulator_id" content_size "$previous_content_size"
+  xcrun simctl ui "$simulator_id" increase_contrast "$previous_contrast"
 }
 trap restore_settings EXIT
 
 xcrun simctl ui "$simulator_id" appearance "$appearance"
 xcrun simctl ui "$simulator_id" content_size "$content_size"
-actual_appearance="$(xcrun simctl ui "$simulator_id" appearance)"
-actual_content_size="$(xcrun simctl ui "$simulator_id" content_size)"
-printf 'appearance=%s\ncontent_size=%s\n' "$actual_appearance" "$actual_content_size" \
-  | tee "artifacts/system-settings-$scenario.txt"
-test "$actual_appearance" = "$appearance"
-test "$actual_content_size" = "$content_size"
+xcrun simctl ui "$simulator_id" increase_contrast "$contrast"
+check_settings() {
+  local actual_appearance actual_content_size actual_contrast
+  actual_appearance="$(xcrun simctl ui "$simulator_id" appearance)"
+  actual_content_size="$(xcrun simctl ui "$simulator_id" content_size)"
+  actual_contrast="$(xcrun simctl ui "$simulator_id" increase_contrast)"
+  printf 'appearance=%s\ncontent_size=%s\nincrease_contrast=%s\n' "$actual_appearance" "$actual_content_size" "$actual_contrast" | tee "$1"
+  test "$actual_appearance" = "$appearance"
+  test "$actual_content_size" = "$content_size"
+  test "$actual_contrast" = "$contrast"
+}
+check_settings "artifacts/system-settings-$scenario.txt"
 
 test_status=0
 xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug \
@@ -54,12 +69,7 @@ xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug \
   || test_status=$?
 
 # Confirm that launching XCTest did not change the selected system settings.
-actual_appearance="$(xcrun simctl ui "$simulator_id" appearance)"
-actual_content_size="$(xcrun simctl ui "$simulator_id" content_size)"
-printf 'appearance=%s\ncontent_size=%s\n' "$actual_appearance" "$actual_content_size" \
-  | tee "artifacts/system-settings-$scenario-after.txt"
-test "$actual_appearance" = "$appearance"
-test "$actual_content_size" = "$content_size"
+check_settings "artifacts/system-settings-$scenario-after.txt"
 
 xcrun xcresulttool get test-results summary \
   --path "artifacts/SignDock-$scenario.xcresult" > "artifacts/test-summary-$scenario.json"

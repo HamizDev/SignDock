@@ -10,7 +10,7 @@ struct SignDockApp: App {
             DockView(state: state)
                 .onOpenURL { url in
                     if url.isFileURL { Task { await state.open(url, importing: true) } }
-                    else if url.scheme == "signdock", url.host == "workspace" { state.selection = 0 }
+                    else if url.scheme == "signdock", url.host == "workspace" { state.selection = .workspace }
                 }
         }
     }

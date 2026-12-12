@@ -23,8 +23,8 @@ final class SignDockUITests: XCTestCase {
             (title: "工作区", screen: "screen.workspace", image: "01-workspace"),
             (title: "文件", screen: "screen.files", image: "02-files"),
             (title: "证书", screen: "screen.certificates", image: "03-certificates"),
-            (title: "软件源", screen: "screen.sources", image: "04-sources"),
-            (title: "设置", screen: "screen.settings", image: "06-settings")
+            (title: "设置", screen: "screen.settings", image: "04-settings"),
+            (title: "软件源", screen: "screen.sources", image: "06-sources")
         ]
 
         app.terminate()
@@ -35,6 +35,14 @@ final class SignDockUITests: XCTestCase {
 
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.waitForExistence(timeout: 10), "The iPhone tab bar must be visible.")
+        // Check the rendered, left-to-right order in zh-Hans, independent of AX traversal order.
+        var previousCenter = CGFloat.zero
+        for destination in destinations {
+            let button = tabBar.buttons[destination.title]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), destination.title)
+            XCTAssertGreaterThan(button.frame.midX, previousCenter, destination.title)
+            previousCenter = button.frame.midX
+        }
         for destination in destinations {
             let tab = tabBar.buttons[destination.title]
             tap(tab)
@@ -50,23 +58,48 @@ final class SignDockUITests: XCTestCase {
             capture("\(destination.image)-zh-Hans-\(name)", in: app, expectedAppearance: appearance)
 
             if destination.screen == "screen.sources" {
+                XCTAssertFalse(app.keyboards.firstMatch.exists, "Sources must open directly without presenting a keyboard.")
                 tap(app.buttons["action.add-source"])
                 assertScreen("screen.add-source", title: "添加软件源", in: app)
                 let navigation = app.navigationBars["添加软件源"]
                 let add = navigation.buttons["添加"]
                 XCTAssertTrue(add.waitForExistence(timeout: 5))
                 XCTAssertFalse(add.isEnabled, "An empty source address must not start a network request.")
-                capture("05-add-source-zh-Hans-\(name)", in: app, expectedAppearance: appearance)
+                capture("07-add-source-zh-Hans-\(name)", in: app, expectedAppearance: appearance)
                 verifySourceSheetCanCloseAndReopen(in: app)
             } else if destination.screen == "screen.settings" {
                 tap(app.buttons["settings.install-service"])
                 assertScreen("screen.install-settings", title: "安装服务", in: app)
                 XCTAssertTrue(app.textFields["install-settings.base-url"].waitForExistence(timeout: 5))
                 XCTAssertTrue(app.secureTextFields["install-settings.access-token"].exists)
-                capture("07-install-settings-zh-Hans-\(name)", in: app, expectedAppearance: appearance)
+                capture("05-install-settings-zh-Hans-\(name)", in: app, expectedAppearance: appearance)
                 tap(app.navigationBars["安装服务"].buttons.element(boundBy: 0))
                 XCTAssertTrue(waitFor(app.navigationBars["安装服务"], matching: "exists == false"))
                 assertScreen("screen.settings", title: "设置", in: app)
+            }
+        }
+        tap(tabBar.buttons["工作区"])
+        assertScreen("screen.workspace", title: "工作区", in: app)
+    }
+
+    @MainActor
+    func testTabletNavigation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        assertScreen("screen.workspace", title: "工作区", in: app)
+        capture("ipad-workspace", in: app, expectedAppearance: .light)
+        // iPad can use a top tab bar or sidebar. Exercise the same destinations.
+        for (title, identifier) in [("设置", "screen.settings"), ("软件源", "screen.sources"), ("工作区", "screen.workspace")] {
+            tap(app.buttons[title].firstMatch)
+            assertScreen(identifier, title: title, in: app)
+            if identifier == "screen.sources" {
+                capture("ipad-sources", in: app, expectedAppearance: .light)
+                tap(app.buttons["action.add-source"])
+                assertScreen("screen.add-source", title: "添加软件源", in: app)
+                dismissSourceSheet(in: app)
             }
         }
     }
@@ -117,6 +150,7 @@ final class SignDockUITests: XCTestCase {
         }
         tap(app.tabBars.firstMatch.buttons["软件源"])
         assertScreen("screen.sources", title: "软件源", in: app)
+        capture("ax-sources-zh-Hans-maximum-text-reduced-transparency", in: app, expectedAppearance: .light)
         tap(app.buttons["action.add-source"])
         assertScreen("screen.add-source", title: "添加软件源", in: app)
         capture("ax-04-add-source-zh-Hans-maximum-text-reduced-transparency", in: app, expectedAppearance: .light)
@@ -151,15 +185,17 @@ final class SignDockUITests: XCTestCase {
     @MainActor
     private func tapDisplayTextSettingsCell(in settings: XCUIApplication) throws {
         let cell = settings.cells["DISPLAY_AND_TEXT"]
+        let button = cell.buttons["DISPLAY_AND_TEXT"]
         for attempt in 0..<7 {
             let window = settings.windows.firstMatch.frame
             let navigationBottom = settings.navigationBars.firstMatch.frame.maxY
             if cell.exists {
                 let frame = cell.frame
-                if !frame.isEmpty, window.contains(frame), frame.minY >= navigationBottom {
-                    // At maximum text size the label spans two lines. The recorded
-                    // row's chevron is at its trailing midpoint; use the live frame.
-                    cell.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+                if !frame.isEmpty, window.contains(frame), frame.minY >= navigationBottom,
+                   button.exists, button.isEnabled, button.isHittable {
+                    // At maximum size the midpoint can land between lines. Target
+                    // the first line of the nested button, away from the disabled chevron.
+                    button.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.25)).tap()
                     return
                 }
                 if attempt < 6 {

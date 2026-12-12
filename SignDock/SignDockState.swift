@@ -1,5 +1,9 @@
 import SwiftUI
 
+enum DockTab: Hashable {
+    case workspace, files, certificates, settings, sources
+}
+
 /// One process-wide workflow is shared by windows and App Intents. Views observe
 /// the individual stores, rather than invalidating the entire app on progress ticks.
 @MainActor
@@ -10,11 +14,11 @@ final class SignDockState: ObservableObject {
     let library = IPALibraryStore()
     let sources = SourceStore()
     let workspace = SigningWorkspaceModel()
-    @Published var selection = 0
+    @Published var selection: DockTab = .workspace
     @Published var showProvisioning = false
 
     func open(_ url: URL, importing: Bool = false) async {
-        selection = 0
+        selection = .workspace
         await workspace.open(url, library: library, importing: importing)
     }
 

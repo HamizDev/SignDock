@@ -46,11 +46,12 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        scenario: [unit, light, dark, accessibility]
+        scenario: [unit, light, dark, accessibility, tablet]
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      SIGNDOCK_UI_SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -74,11 +75,14 @@ jobs:
           python3 - <<'PY'
           import json, os
           devices = json.load(open('artifacts/devices.json'))['devices']
-          phones = [d for d in devices.get('com.apple.CoreSimulator.SimRuntime.iOS-27-2', []) if d['name'].startswith('iPhone') and d['isAvailable']]
-          if not phones: raise SystemExit('No iOS 27.2 iPhone simulator is available')
-          phones.sort(key=lambda d: (d['name'] != 'iPhone 18 Pro', d['name']))
-          with open(os.environ['GITHUB_ENV'], 'a') as output: output.write('SIGNDOCK_SIM_ID=' + phones[0]['udid'] + '\n')
-          print('Visual verification device:', phones[0]['name'], 'iOS 27.2')
+          tablet = os.environ['SIGNDOCK_UI_SCENARIO'] == 'tablet'
+          family = 'iPad' if tablet else 'iPhone'
+          preferred = 'iPad Pro 11-inch (M5)' if tablet else 'iPhone 18 Pro'
+          candidates = [d for d in devices.get('com.apple.CoreSimulator.SimRuntime.iOS-27-2', []) if d['name'].startswith(family) and d['isAvailable']]
+          if not candidates: raise SystemExit(f'No iOS 27.2 {family} simulator is available')
+          device = min(candidates, key=lambda d: (d['name'] != preferred, d['name']))
+          with open(os.environ['GITHUB_ENV'], 'a') as output: output.write('SIGNDOCK_SIM_ID=' + device['udid'] + '\n')
+          print('Visual verification device:', device['name'], 'iOS 27.2')
           PY
           xcrun simctl help ui > artifacts/simctl-ui-help.txt 2>&1
       - name: Prepare simulator runtime before testing
@@ -95,8 +99,6 @@ jobs:
         run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData -only-testing:SignDockTests -resultBundlePath artifacts/SignDockTests.xcresult test-without-building
       - name: Verify native appearance and accessibility
         if: always() && steps.simulator_build.outcome == 'success' && matrix.scenario != 'unit'
-        env:
-          SIGNDOCK_UI_SCENARIO: ${{ matrix.scenario }}
         run: bash scripts/run_ui_verification.sh "$SIGNDOCK_UI_SCENARIO"
       - name: Record native simulator entitlements
         if: always()
@@ -150,15 +152,24 @@ jobs:
       - name: Build for physical iPhone
         run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
       - name: Package unsigned IPA
+        id: package
         run: |
           set -euo pipefail
           mkdir -p build/Payload
           ditto DerivedData/Build/Products/Release-iphoneos/SignDock.app build/Payload/SignDock.app
           cd build
-          zip -qry SignDock-0.0.1-build4-unsigned.ipa Payload
-          unzip -t SignDock-0.0.1-build4-unsigned.ipa
+          info=Payload/SignDock.app/Info.plist
+          widget=Payload/SignDock.app/PlugIns/SignDockWidgets.appex/Info.plist
+          version="$(plutil -extract CFBundleShortVersionString raw "$info")"
+          build="$(plutil -extract CFBundleVersion raw "$info")"
+          test "$(plutil -extract CFBundleShortVersionString raw "$widget")" = "$version"
+          test "$(plutil -extract CFBundleVersion raw "$widget")" = "$build"
+          package="SignDock-${version}-build${build}-unsigned"
+          zip -qry "$package.ipa" Payload
+          unzip -t "$package.ipa"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: SignDock-0.0.1-build4-unsigned-ipa
-          path: build/SignDock-0.0.1-build4-unsigned.ipa
+          name: ${{ steps.package.outputs.package }}-ipa
+          path: build/${{ steps.package.outputs.package }}.ipa
           if-no-files-found: error
