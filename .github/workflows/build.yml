@@ -64,7 +64,9 @@ jobs:
         run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -parallel-testing-enabled NO -derivedDataPath DerivedData -resultBundlePath artifacts/SignDockTests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Capture workspace screenshot
         run: |
+          xcrun simctl terminate "$SIGNDOCK_SIM_ID" com.hamizdev.signdock || true
           xcrun simctl launch "$SIGNDOCK_SIM_ID" com.hamizdev.signdock -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+          sleep 2
           xcrun simctl io "$SIGNDOCK_SIM_ID" screenshot artifacts/SignDock-workspace.png
       - uses: actions/upload-artifact@v4
         if: always()

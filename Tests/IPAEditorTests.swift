@@ -102,7 +102,7 @@ final class IPAEditorTests: XCTestCase {
         XCTAssertThrowsError(try IPAEditor.inspect(truncated))
         let large = directory.appendingPathComponent("Large.ipa")
         let archive = try Archive(url: large, accessMode: .create)
-        try archive.addEntry(with: mainPath, type: .file, uncompressedSize: 4_000_001, compressionMethod: .deflate) { _, size in
+        try archive.addEntry(with: mainPath, type: .file, uncompressedSize: Int64(4_000_001), compressionMethod: .deflate) { _, size in
             Data(repeating: 32, count: size)
         }
         XCTAssertThrowsError(try IPAEditor.inspect(large))

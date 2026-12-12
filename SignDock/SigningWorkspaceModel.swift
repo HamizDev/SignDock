@@ -42,7 +42,8 @@ final class SigningWorkspaceModel: ObservableObject {
     @discardableResult
     func open(_ url: URL, library: IPALibraryStore, importing: Bool = false, lease: UUID? = nil) async -> Bool {
         guard !busy, automationLease == nil || automationLease == lease else { message = "请等待当前任务结束。"; return false }
-        busy = true; message = ""
+        busy = true; message = ""; progress = 0
+        phase = importing ? "正在导入并检查 IPA" : "正在读取 IPA"
         defer { busy = false }
         do {
             let local: URL
@@ -163,7 +164,7 @@ final class SigningWorkspaceModel: ObservableObject {
         let target = FileManager.default.temporaryDirectory.appendingPathComponent("Requires-Resigning-" + UUID().uuidString + ".ipa")
         let n = name, b = bundle.trimmingCharacters(in: .whitespacesAndNewlines), v = version, k = build
         let mapping = Dictionary(uniqueKeysWithValues: mappedComponents.dropFirst().map { ($0.path, $0.bundle) })
-        busy = true; clearResult(); message = ""
+        busy = true; clearResult(); message = ""; progress = 0; phase = "正在保存编辑后的 IPA"
         defer { busy = false; try? FileManager.default.removeItem(at: target) }
         do {
             let source = try sourceFile(library: library)

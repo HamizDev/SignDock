@@ -47,8 +47,17 @@ struct WorkspaceView: View {
                 }
             } else {
                 Section {
-                    ContentUnavailableView("从一个 IPA 开始", systemImage: "doc.zipper",
-                                           description: Text("导入文件，选择签名身份，并为 App 和扩展匹配描述文件。"))
+                    if workspace.busy {
+                        VStack(spacing: 12) {
+                            ProgressView()
+                            Text(workspace.phase).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                    } else {
+                        ContentUnavailableView("从一个 IPA 开始", systemImage: "doc.zipper",
+                                               description: Text("导入文件，选择签名身份，并为 App 和扩展匹配描述文件。"))
+                    }
                 }
             }
             if let item = workspace.result, let info = workspace.resultInfo {
