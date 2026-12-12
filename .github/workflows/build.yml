@@ -77,8 +77,21 @@ jobs:
         run: |
           xcodebuild -resolvePackageDependencies -project SignDock.xcodeproj -scheme SignDock -derivedDataPath DerivedData
           python3 scripts/check_resolved_pins.py SignDock.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-      - name: Run app tests and native appearance/accessibility verification
-        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData -resultBundlePath artifacts/SignDockTests.xcresult test
+      - name: Build app and test runners once
+        id: simulator_build
+        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData build-for-testing
+      - name: Run app and real Keychain tests
+        if: always() && steps.simulator_build.outcome == 'success'
+        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData -only-testing:SignDockTests -resultBundlePath artifacts/SignDockTests.xcresult test-without-building
+      - name: Verify native light appearance
+        if: always() && steps.simulator_build.outcome == 'success'
+        run: bash scripts/run_ui_verification.sh light
+      - name: Verify native dark appearance
+        if: always() && steps.simulator_build.outcome == 'success'
+        run: bash scripts/run_ui_verification.sh dark
+      - name: Verify maximum text and reduced transparency
+        if: always() && steps.simulator_build.outcome == 'success'
+        run: bash scripts/run_ui_verification.sh accessibility
       - name: Record native simulator entitlements
         if: always()
         run: |
@@ -89,9 +102,12 @@ jobs:
       - name: Export UI verification attachments
         if: always()
         run: |
-          if test -d artifacts/SignDockTests.xcresult; then
-            xcrun xcresulttool export attachments --path artifacts/SignDockTests.xcresult --output-path artifacts/screenshots
-          fi
+          for result in artifacts/*.xcresult; do
+            if test -d "$result"; then
+              name="$(basename "$result" .xcresult)"
+              xcrun xcresulttool export attachments --path "$result" --output-path "artifacts/screenshots/$name"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

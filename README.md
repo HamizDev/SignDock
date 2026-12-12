@@ -45,8 +45,8 @@ python3 scripts/generate_project.py
 # macOS：生成临时测试证书，执行真实签名链路与失败场景
 swift test --filter SigningServiceTests
 
-# Xcode：选择可用 iPhone 模拟器并执行 SignDock scheme 的 Test
-xcodebuild -project SignDock.xcodeproj -scheme SignDock -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' -testLanguage zh-Hans -testRegion CN test
+# Xcode：选择可用 iPhone 模拟器并执行应用单元测试
+xcodebuild -project SignDock.xcodeproj -scheme SignDock -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' -testLanguage zh-Hans -testRegion CN -only-testing:SignDockTests test
 
 # Linux/macOS：可选安装服务
 python3 -m unittest discover -s server -p 'test_*.py' -v
@@ -54,7 +54,7 @@ python3 -m unittest discover -s server -p 'test_*.py' -v
 
 GitHub Actions 分别执行 macOS 签名测试、iOS 模拟器测试、安装服务测试和 iPhone Release 构建。构建产物为**未签名 IPA**，需要用自己的开发者身份为主 App 和 `com.hamizdev.signdock.progress` 扩展签名后安装。
 
-Debug 模拟器构建使用 Xcode 原生 ad-hoc 签名及 `scripts/Simulator.entitlements` 中的本应用 Keychain 命名空间，以便真实执行钥匙串往返和证书页面测试；这些配置仅适用于 `iphonesimulator`，不为真机声明开发者授权。UI 测试通过系统外观及“设置”检查浅色、深色、最大辅助功能字号和降低透明度，并保留实际截图。
+Debug 模拟器构建使用 Xcode 原生 ad-hoc 签名及 `scripts/Simulator.entitlements` 中的本应用 Keychain 命名空间，以便真实执行钥匙串往返和证书页面测试；这些配置仅适用于 `iphonesimulator`，不为真机声明开发者授权。UI 验证先执行 `build-for-testing`，再将目标模拟器的 UDID 设为 `SIGNDOCK_SIM_ID`，分别运行 `bash scripts/run_ui_verification.sh light`、`dark`、`accessibility`。脚本通过公共 `simctl ui` 设置并读回系统外观和字号，每个场景独立启动测试；降低透明度通过真实“设置”开关启用并读取 UIKit 状态。截图保留在各场景的 xcresult 中，具体命令见构建 workflow。
 
 测试使用临时生成的自签材料，独立检查 CMS、资源封印、组件 profile 和错误输入；不会使用用户证书，不代表 Apple 安装授权。当前精确验证状态、未覆盖的真机项目见 [QA](docs/QA.md)。
 
