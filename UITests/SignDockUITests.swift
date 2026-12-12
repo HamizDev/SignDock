@@ -120,6 +120,17 @@ final class SignDockUITests: XCTestCase {
         }
         try await requireSystemPreferences(contentSize: .accessibilityExtraExtraExtraLarge)
 
+        // Check the real maximum text and contrast layout independently of the
+        // Settings app. A Settings failure must still fail the overall test.
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        assertScreen("screen.workspace", title: "工作区", in: app)
+        capture("ax-workspace-maximum-text-increased-contrast", in: app, expectedAppearance: .light)
+        tap(app.tabBars.firstMatch.buttons["软件源"])
+        assertScreen("screen.sources", title: "软件源", in: app)
+        capture("ax-sources-maximum-text-increased-contrast", in: app, expectedAppearance: .light)
+        app.terminate()
+
         settings.launch()
         try openDisplayTextSettings(settings)
         let reduce = try settingsControl(reductionLabels, type: .switch, in: settings)
@@ -175,46 +186,28 @@ final class SignDockUITests: XCTestCase {
         if !accessibilityBar.exists {
             try settingsControl(accessibilityLabels, type: .button, in: settings).tap()
         }
-        for _ in 0..<2 {
-            try tapDisplayTextSettingsCell(in: settings)
+        // Settings can expose offscreen buttons with zero frames. Navigate
+        // forward until a labeled button is hittable before using its geometry.
+        let button = try settingsControl(displayTextLabels, type: .button, in: settings)
+        let frame = button.frame
+        let firstLine = CGPoint(x: frame.minX + frame.width * 0.6, y: frame.minY + frame.height * 0.25)
+        let window = settings.windows.firstMatch.frame.insetBy(dx: 8, dy: 24)
+        if !frame.isEmpty, firstLine.y > settings.navigationBars.firstMatch.frame.maxY,
+           window.contains(firstLine) {
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.25)).tap()
+        } else {
+            button.tap()
+        }
+        if displayBar.waitForExistence(timeout: 5) { return }
+        // One tap may have only halted the scroll. Retry only on the same
+        // screen, using the accessible row instead of its disabled chevron.
+        let row = settings.cells["DISPLAY_AND_TEXT"]
+        if accessibilityBar.exists, row.exists, row.isHittable {
+            row.tap()
             if displayBar.waitForExistence(timeout: 5) { return }
-            // A tap can stop an inertial scroll. Only try again on the same page.
-            guard accessibilityBar.exists, settings.cells["DISPLAY_AND_TEXT"].exists else { break }
         }
         capture("ax-settings-navigation-failure", in: settings)
         throw SettingsFailure.missingControl("Display & Text Size navigation")
-    }
-
-    @MainActor
-    private func tapDisplayTextSettingsCell(in settings: XCUIApplication) throws {
-        let button = settings.buttons["DISPLAY_AND_TEXT"]
-        for attempt in 0..<7 {
-            let window = settings.windows.firstMatch.frame
-            let navigationBottom = settings.navigationBars.firstMatch.frame.maxY
-            if button.exists {
-                let frame = button.frame
-                // At AX5 a row can extend under the navigation bar while the actual
-                // text is reachable. Pick a visible line rather than requiring the
-                // whole cell to fit, which can cause oscillation between scrolls.
-                let visible = window.insetBy(dx: 8, dy: 24)
-                if !frame.isEmpty, button.isEnabled, button.isHittable {
-                    for y: CGFloat in [0.25, 0.75] {
-                        let point = CGPoint(x: frame.minX + frame.width * 0.6, y: frame.minY + frame.height * y)
-                        if point.y > navigationBottom + 4, visible.contains(point) {
-                            button.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: y)).tap()
-                            return
-                        }
-                    }
-                }
-                if attempt < 6, frame.midY < window.midY {
-                    settings.swipeDown(velocity: .slow)
-                    continue
-                }
-            }
-            if attempt < 6 { settings.swipeUp(velocity: .slow) }
-        }
-        capture("ax-settings-button-not-visible", in: settings)
-        throw SettingsFailure.missingControl("Visible DISPLAY_AND_TEXT button")
     }
 
     @MainActor
