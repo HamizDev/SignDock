@@ -101,7 +101,7 @@ struct InstallView: View {
         .accessibilityIdentifier("screen.install")
         .task { reload() }
         .sheet(isPresented: $showSettings, onDismiss: reload) {
-            NavigationStack { InstallSettingsView() }
+            NavigationStack { InstallSettingsView(showsCloseButton: true) }
                 .dockSheetPresentation()
         }
         .onDisappear { operation?.cancel() }
@@ -147,6 +147,7 @@ struct InstallView: View {
 }
 
 struct InstallSettingsView: View {
+    var showsCloseButton = false
     @Environment(\.dismiss) private var dismiss
     @State private var base = ""
     @State private var token = ""
@@ -189,9 +190,12 @@ struct InstallSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("screen.install-settings")
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("关闭") { dismiss() }
-                    .accessibilityIdentifier("install-settings.close")
+            if showsCloseButton {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Label("关闭", systemImage: "xmark") }
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("install-settings.close")
+                }
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {

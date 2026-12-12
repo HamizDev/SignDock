@@ -72,38 +72,26 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a') as output: output.write('SIGNDOCK_SIM_ID=' + phones[0]['udid'] + '\n')
           print('Visual verification device:', phones[0]['name'], 'iOS 27.2')
           PY
-          xcrun simctl help ui > artifacts/simctl-ui-help.txt
+          xcrun simctl help ui > artifacts/simctl-ui-help.txt 2>&1
       - name: Resolve Xcode graph without changing dependency pins
         run: |
           xcodebuild -resolvePackageDependencies -project SignDock.xcodeproj -scheme SignDock -derivedDataPath DerivedData
           python3 scripts/check_resolved_pins.py SignDock.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-      - name: Run app tests and native light/dark navigation verification
-        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData -resultBundlePath artifacts/SignDockTests.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Run app tests and native appearance/accessibility verification
+        run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -derivedDataPath DerivedData -resultBundlePath artifacts/SignDockTests.xcresult test
+      - name: Record native simulator entitlements
+        if: always()
+        run: |
+          if test -d DerivedData/Build/Products/Debug-iphonesimulator/SignDock.app; then
+            codesign -d --entitlements - DerivedData/Build/Products/Debug-iphonesimulator/SignDock.app > artifacts/simulator-signed-entitlements.plist 2> artifacts/simulator-codesign.txt
+            xcrun otool -s __TEXT __entitlements DerivedData/Build/Products/Debug-iphonesimulator/SignDock.app/SignDock > artifacts/simulator-macho-entitlements.txt
+          fi
       - name: Export UI verification attachments
         if: always()
         run: |
           if test -d artifacts/SignDockTests.xcresult; then
             xcrun xcresulttool export attachments --path artifacts/SignDockTests.xcresult --output-path artifacts/screenshots
           fi
-      - name: Capture workspace screenshot
-        run: |
-          set -euo pipefail
-          xcrun simctl list devices available -j > artifacts/devices-after-test.json
-          SIGNDOCK_PREVIEW_ID="$(python3 - <<'PY'
-          import json, os
-          groups = json.load(open('artifacts/devices-after-test.json'))['devices']
-          booted = [d for d in groups.get('com.apple.CoreSimulator.SimRuntime.iOS-27-2', []) if d['state'] == 'Booted' and 'iPhone' in d['name']]
-          print(booted[0]['udid'] if booted else os.environ['SIGNDOCK_SIM_ID'])
-          PY
-          )"
-          xcrun simctl boot "$SIGNDOCK_PREVIEW_ID" || true
-          xcrun simctl bootstatus "$SIGNDOCK_PREVIEW_ID" -b
-          xcrun simctl install "$SIGNDOCK_PREVIEW_ID" DerivedData/Build/Products/Debug-iphonesimulator/SignDock.app
-          xcrun simctl terminate "$SIGNDOCK_PREVIEW_ID" com.hamizdev.signdock || true
-          xcrun simctl ui "$SIGNDOCK_PREVIEW_ID" appearance light
-          xcrun simctl launch "$SIGNDOCK_PREVIEW_ID" com.hamizdev.signdock -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-          sleep 2
-          xcrun simctl io "$SIGNDOCK_PREVIEW_ID" screenshot artifacts/SignDock-workspace.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:

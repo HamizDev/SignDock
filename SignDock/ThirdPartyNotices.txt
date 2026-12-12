@@ -6,7 +6,7 @@ SignDock calls RorkSign locally to produce Mach-O signatures. No private signing
 
 SignDock vendors the unmodified native RorkSign 0.6.6 source files at the commit below. Its local package manifest pins Apple Swift Crypto 4.5.2 and the previously verified native dependencies; it does not select RorkSign's Swift 6.3/WASI crypto fork. The CLI, Objective-C facade and browser/WASI products are not included. The native source hashes and manifest changes are documented in `Vendor/rork-sign/PROVENANCE.md`.
 
-Migration status: the six remote versions and commit revisions below are carried forward from SignDock's last CI-resolved lock. The two lock files have been prepared for the local package graph, with the remote RorkSign and CLI-only Argument Parser entries removed and no invented `originHash`. Xcode 27.2 / Swift 6.4 dependency resolution and native regression tests are pending CI. License and NOTICE texts were retrieved from the corresponding upstream version tags; Swift Crypto remains the Apple 4.5.2 release.
+The six remote dependencies listed below are pinned to the recorded sources, versions and commit revisions. The native package configuration retains Apple Swift Crypto 4.5.2. License and NOTICE texts were retrieved from the corresponding upstream version tags. Source provenance, imported-file hashes and native signing verification evidence are maintained separately in `Vendor/rork-sign/PROVENANCE.md`.
 
 | Component | Pinned version | Revision | License / scope | Upstream |
 | --- | --- | --- | --- | --- |

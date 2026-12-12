@@ -3,6 +3,18 @@ import Security
 @testable import SignDock
 
 final class CertificateRulesTests: XCTestCase {
+    func testRealVaultRoundTripUsesHostKeychainEntitlements() throws {
+        let account = "signdock-keychain-test-" + UUID().uuidString
+        let payload = Data(UUID().uuidString.utf8)
+        defer { try? Vault.remove(account) }
+
+        XCTAssertNil(try Vault.load(account))
+        try Vault.save(payload, name: account)
+        XCTAssertEqual(try Vault.load(account), payload)
+        try Vault.remove(account)
+        XCTAssertNil(try Vault.load(account))
+    }
+
     func testRevocationRequiresExplicitRevokedResult() {
         XCTAssertEqual(CertificateStatusRules.trust(success: false, errorCode: Int(errSecCertificateRevoked), dates: nil), .revoked)
         XCTAssertEqual(CertificateStatusRules.trust(success: false, errorCode: Int(errSecTrustNotAvailable), dates: nil), .unknown)

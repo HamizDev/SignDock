@@ -42,6 +42,10 @@ For verification against an independent upstream checkout, check out the exact c
 
 ## Native build verification
 
-The imported source bytes and dependency tags have been checked. At the time of this migration, Xcode 27.2 dependency resolution and native tests are pending CI. The manually carried-forward root and Xcode workspace lock files are provisional until SwiftPM resolves this local package graph. Neither a new `originHash` nor a new dependency revision is guessed. The existing SignDock signing regression suite must pass with the resolved graph before a build is distributed.
+The macOS native core was verified by [GitHub Actions run 48989800601, core-signing job 150681483895](https://github.com/HamizDev/SignDock/actions/runs/48989800601/job/150681483895), at SignDock commit `6013c8e0172d8a500c8e75f82490360f14138021`. The job used `/Applications/Xcode_27.2.app/Contents/Developer` and reported Apple Swift 6.4.2 (`swiftlang-6.4.2.1.9`). It verified all imported-file SHA-256 hashes, resolved the local package graph with six unchanged remote pins, and passed all 14 SigningServiceTests with zero failures under `--force-resolved-versions`.
+
+The root `Package.resolved` was retrieved from the successful job's `SignDock-core-package-lock` artifact (artifact ID `16623412490`; ZIP SHA-256 `5ced308a182711d86450fd16dc3ff1b929a738b775c6ee166e37ec4f8d7c513e`). All six dependency identities, sources, versions and commits were independently compared with the expected pins. Apple Swift Crypto resolved to 4.5.2 at `da9d28d69ebe3894b18376c8f2395c2f37b8448f`. SwiftPM retained a V3 lock without the optional `originHash`; the artifact bytes are preserved exactly rather than synthesizing a value.
+
+This evidence verifies the macOS SignDockCore signing suite and dependency graph. iOS simulator, visual and device-build validation are tracked by their own jobs; no result from those jobs is implied by this core record. The Xcode workspace lock is managed independently from the root SwiftPM lock.
 
 The complete license texts of the shipped dependency graph are included in `docs/THIRD_PARTY_NOTICES.md` and in the application's `ThirdPartyNotices.txt`.

@@ -7,6 +7,19 @@ enum DockActionEmphasis {
     case secondary
 }
 
+private struct DockPrimaryActionLabelStyle: LabelStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            // Form's automatic Label style otherwise tints the symbol with the
+            // same accent color as a prominent button's background.
+            configuration.icon.foregroundStyle(isEnabled ? Color.white : Color.secondary)
+            configuration.title.fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 private struct DockActionModifier: ViewModifier {
     let emphasis: DockActionEmphasis
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -22,12 +35,12 @@ private struct DockActionModifier: ViewModifier {
     private func styled(_ content: Content) -> some View {
         if #available(iOS 26.0, *), !reduceTransparency, contrast != .increased {
             switch emphasis {
-            case .primary: content.buttonStyle(.glassProminent)
+            case .primary: content.buttonStyle(.glassProminent).labelStyle(DockPrimaryActionLabelStyle())
             case .secondary: content.buttonStyle(.glass)
             }
         } else {
             switch emphasis {
-            case .primary: content.buttonStyle(.borderedProminent)
+            case .primary: content.buttonStyle(.borderedProminent).labelStyle(DockPrimaryActionLabelStyle())
             case .secondary: content.buttonStyle(.bordered)
             }
         }
