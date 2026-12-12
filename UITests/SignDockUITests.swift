@@ -175,39 +175,46 @@ final class SignDockUITests: XCTestCase {
         if !accessibilityBar.exists {
             try settingsControl(accessibilityLabels, type: .button, in: settings).tap()
         }
-        try tapDisplayTextSettingsCell(in: settings)
-        guard displayBar.waitForExistence(timeout: 5) else {
-            capture("ax-settings-navigation-failure", in: settings)
-            throw SettingsFailure.missingControl("Display & Text Size navigation")
+        for _ in 0..<2 {
+            try tapDisplayTextSettingsCell(in: settings)
+            if displayBar.waitForExistence(timeout: 5) { return }
+            // A tap can stop an inertial scroll. Only try again on the same page.
+            guard accessibilityBar.exists, settings.cells["DISPLAY_AND_TEXT"].exists else { break }
         }
+        capture("ax-settings-navigation-failure", in: settings)
+        throw SettingsFailure.missingControl("Display & Text Size navigation")
     }
 
     @MainActor
     private func tapDisplayTextSettingsCell(in settings: XCUIApplication) throws {
-        let cell = settings.cells["DISPLAY_AND_TEXT"]
-        let button = cell.buttons["DISPLAY_AND_TEXT"]
+        let button = settings.buttons["DISPLAY_AND_TEXT"]
         for attempt in 0..<7 {
             let window = settings.windows.firstMatch.frame
             let navigationBottom = settings.navigationBars.firstMatch.frame.maxY
-            if cell.exists {
-                let frame = cell.frame
-                if !frame.isEmpty, window.contains(frame), frame.minY >= navigationBottom,
-                   button.exists, button.isEnabled, button.isHittable {
-                    // At maximum size the midpoint can land between lines. Target
-                    // the first line of the nested button, away from the disabled chevron.
-                    button.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.25)).tap()
-                    return
+            if button.exists {
+                let frame = button.frame
+                // At AX5 a row can extend under the navigation bar while the actual
+                // text is reachable. Pick a visible line rather than requiring the
+                // whole cell to fit, which can cause oscillation between scrolls.
+                let visible = window.insetBy(dx: 8, dy: 24)
+                if !frame.isEmpty, button.isEnabled, button.isHittable {
+                    for y: CGFloat in [0.25, 0.75] {
+                        let point = CGPoint(x: frame.minX + frame.width * 0.6, y: frame.minY + frame.height * y)
+                        if point.y > navigationBottom + 4, visible.contains(point) {
+                            button.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: y)).tap()
+                            return
+                        }
+                    }
                 }
-                if attempt < 6 {
-                    if frame.minY < navigationBottom { settings.swipeDown() }
-                    else { settings.swipeUp() }
+                if attempt < 6, frame.midY < window.midY {
+                    settings.swipeDown(velocity: .slow)
+                    continue
                 }
-            } else if attempt < 6 {
-                settings.swipeUp()
             }
+            if attempt < 6 { settings.swipeUp(velocity: .slow) }
         }
-        capture("ax-settings-cell-not-visible", in: settings)
-        throw SettingsFailure.missingControl("Fully visible DISPLAY_AND_TEXT settings cell")
+        capture("ax-settings-button-not-visible", in: settings)
+        throw SettingsFailure.missingControl("Visible DISPLAY_AND_TEXT button")
     }
 
     @MainActor
