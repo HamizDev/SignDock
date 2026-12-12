@@ -1,23 +1,50 @@
 # SignDock 0.0.1 验证记录
 
+## Build 4：原生 Liquid Glass
+
+- 构建版本：**0.0.1 (4)**，源码提交 `5ffa496fcdc9ee49e21462db26ceb0a3334f3f1a`。
+- [本轮 GitHub Actions](https://github.com/HamizDev/SignDock/actions/runs/48994765665)。工具链 **Xcode 27.2 (27B52)** / iOS 27.2 SDK，最低系统保持 iOS 17.0。
+- 原生标签栏、导航栏、工具栏、菜单和 sheet；主要操作共用 glass/glassProminent，旧系统、降低透明度和增强对比度使用可读的系统按钮样式。
+- 修复主按钮图标对比度和安装设置页重复的返回/关闭入口。将后续 UI 默认采用原生 Liquid Glass 的要求写入 `AGENTS.md`。
+
 ## 自动验证
 
-- 当前批次：**0.0.1 (3)**，代码提交 `9b59a2deeaae59932bfb7eeb33de6a63edd46c9d`。
-- [GitHub Actions 验证记录](https://github.com/HamizDev/SignDock/actions/runs/48984248222)，工具链 Xcode 16.4 (16F6)。
-- Python 安装服务测试：**6 项通过**，本地与当前 CI 均实际执行。验证授权、hash、IPA 元数据、路径、限时下载、Range 和删除。
-- Swift 签名集成测试：**14 项通过**。生成临时 P12、CMS profile 与 Mach-O 主 App/扩展/Framework，由 OpenSSL 交叉验证生成的 CMS；覆盖旧 App ID Prefix、目录别名、错密码、篡改、缺少扩展 profile、设备不匹配和取消。
-- iOS 18.5 / iPhone 16 Pro 模拟器：**35 项通过**，覆盖证书事务/状态、描述文件匹配、IPA 映射、安装链接、软件源与文件库存储。
-- iPhone arm64 Release 构建及 IPA 归档检查：**通过**。主 App 和进度扩展的版本均为 0.0.1 (3)，最低 iOS 17.0。
-- 合计 **55 项自动测试通过**。上述运行中的模拟器测试步骤成功，后续截图步骤因目标模拟器处于 Shutdown 状态失败；已补齐截图前的设备选择、启动及 App 安装步骤。
-- 后续提交 `bb07602b8c7e0fcde072fb82ca8aacfdcee1b57c` 仅修改构建脚本和验证文档。[后续完整 CI](https://github.com/HamizDev/SignDock/actions/runs/48985238977) 的四项任务全部通过，包含再次执行 55 项测试、iPhone Release 构建、启动模拟器 App 和截图。已目视检查工作区截图：中文内容、导入入口和五个底部标签均正常显示。
+- macOS 签名集成：**14 项通过**。临时 P12、CMS profile 与 Mach-O 主 App/扩展/Framework，由 OpenSSL 交叉验证 CMS；覆盖旧 App ID Prefix、目录别名、错密码、篡改、缺少扩展 profile、设备不匹配和取消。
+- Python 安装服务：**6 项通过**。验证授权、hash、IPA 元数据、路径、限时下载、Range 和删除。
+- iPhone arm64 Release 构建与 IPA 归档检查：**通过**。
+- iOS 27.2 / iPhone 18 Pro 模拟器：**36 项应用测试通过**，包含真实 Vault 往返。浅色、深色两项完整导航与表单交互均通过；辅助功能自动化失败于进入系统设置，详见下方记录。
+- 测试修正提交 `1fe0976fb47fc278b900367c1003408636739ac8` 的[最终回归](https://github.com/HamizDev/SignDock/actions/runs/49000576276)：**58 项通过、1 项失败**。辅助功能自动化仍未通过，不能将整条 workflow 标为通过。它相对发布包源码只修改 `UITests/SignDockUITests.swift` 与构建 workflow，应用代码、资源、工程及版本没有变化。
+
+## 原生界面验证方法
+
+- 使用公共 `simctl ui` 设置真实模拟器的浅色/深色与字号；每个场景独立启动 XCTest，测试前后都记录 CLI 读回。
+- UI 测试不使用生产调试开关或强制配色。覆盖五个标签页、证书导入按钮可用性、添加软件源的空表单和取消、安装服务输入框与系统返回。
+- 辅助功能场景使用最大系统字号，实际操作系统“设置”的降低透明度开关，并读取 UIKit 状态。状态读回来自 test runner；目标 App 的实际渲染另以原始截图检查。
+- 每个场景要求 xcresult 中实际执行并通过一项测试；空测试选择不算成功。图像保存在独立 xcresult / artifact 中。
+- 已检查[第三轮原始截图](https://github.com/HamizDev/SignDock/actions/runs/48994765665/artifacts/16626138072)：实际深色工作区、文件、证书和软件源弹窗正常；最大辅助功能字号及降低透明度下，文件筛选改为菜单、空间信息纵排、导入按钮换行、源弹窗使用 large detent，没有发现横向溢出。截图目视验收与整条 UI 自动化的通过状态分别记录。
 
 ## 当前构建产物
 
-- `SignDock-0.0.1-build3-unsigned.ipa`，6,550,741 字节；尚未使用 Apple 开发者身份签名。
-- SHA-256：`10fe3f7c2185c3613407d632c8c11ec196a3930d7651993c17953729ade5bc4e`。
-- 包内主 App 为 `com.hamizdev.signdock`，进度扩展为 `com.hamizdev.signdock.progress`，需要分别匹配签名配置。
-- 已从实际 IPA 解析 `Metadata.appintents/extract.actionsdata`，确认包含打开工作区、导入 IPA、签名 IPA 三个动作和三个 App Shortcut。
-- Xcode 16.4 的 SSU 训练阶段仍输出非阻断的 `Unable to parse extract.actionsdata` 诊断；最终动作元数据和 NLU 资源均已生成。系统内动作发现、文件交接和语音触发仍列在真机验收中，不以元数据存在代替运行测试。
+- [SignDock-0.0.1-build4-unsigned-ipa](https://github.com/HamizDev/SignDock/actions/runs/48994765665/artifacts/16624943911)，**6,670,721 字节**；未使用 Apple 开发者身份签名。
+- SHA-256：`94983f14ff9f84886d0ca08cb4517c9dab303b4b76726012bcd2061cca5292fe`。
+- 实际 IPA 主 App 为 `com.hamizdev.signdock`，进度扩展为 `com.hamizdev.signdock.progress`；两者均为 0.0.1 (4)、最低 iOS 17.0、SDK iphoneos27.2。
+- 已核对实际 `Metadata.appintents/extract.actionsdata`：**3 个 App Intent、3 个 App Shortcut**。元数据存在不代表系统文件交接与语音触发已经通过真机验收。
+- 真机包未夹带模拟器专用 entitlement 文件或开发者 profile；主 App 与扩展仍需分别匹配用户自己的合法签名配置。
+
+## 构建与依赖
+
+- RorkSign 0.6.6 的 37 个 Swift 源文件与上游 LICENSE 按 SHA-256 验证为未修改；只维护本地 native 构建清单，固定 Apple Swift Crypto 4.5.2，避免新工具链自动选择较旧的 WASI 分支。
+- SwiftPM 与 Xcode 解析后均检查锁文件身份、来源、版本和 revision，构建使用已解析的版本。
+- Debug 模拟器使用 Xcode 原生 ad-hoc 签名及应用自身 Keychain 命名空间；实际 Vault 往返测试使用随机 account 和生成的 Data，不读取用户凭据。真机 Release 的签名流程独立于该模拟器配置。
+
+## 先前验证记录
+
+- [Build 3 完整 CI](https://github.com/HamizDev/SignDock/actions/runs/48985238977)：Xcode 16.4 / iOS 18.5，55 项测试通过；用户随后确认已在手机安装。这条反馈不等于本轮 Build 4 真机验收。
+- [首次玻璃适配运行](https://github.com/HamizDev/SignDock/actions/runs/48989800601)：全部任务通过，但人工检查发现所谓深色截图仍为浅色，因此未将它计为深色视觉验收。
+- [第二轮运行](https://github.com/HamizDev/SignDock/actions/runs/48992447727)：36 项应用测试通过（含真实 Vault），两项 UI 测试失败。已根据附件修正 Settings 开关命中、弹窗关闭查询，并将系统外观改为独立场景设置与验证；没有靠跳过或删除功能断言获得通过。
+- [第三轮运行](https://github.com/HamizDev/SignDock/actions/runs/48994765665)：36 项应用测试、浅色 UI 通过；深色在已关闭弹窗后的广域按钮 `isHittable` 查询失败，完整解码录屏确认弹窗已关闭且按钮可见。现改为导航栏内定位并实际重新打开/取消来验证交互。辅助功能已成功启用且生成四张 App 截图，失败位于恢复 Settings 时点到了外层 Cell；该失败保留记录，不以截图验收代替完整流程通过。
+- [第四轮运行](https://github.com/HamizDev/SignDock/actions/runs/48998268283)：14 项签名核心、6 项安装服务、36 项应用测试、浅色及深色 UI 均通过，合计 58 项；设备 Release 构建通过。辅助功能测试在启动 SignDock 前，未能从系统“辅助功能”页面进入“显示与文字大小”。最大字号下的原始截图和 UI 层级确认该入口仍可见，最终修正按可见 Cell 的右侧箭头定位，并继续保留进入页面、状态读回和恢复设置的检查。
+- [最终运行](https://github.com/HamizDev/SignDock/actions/runs/49000576276)：辅助功能场景的最大字号前置检查通过，但按可见 Cell 的右侧箭头点击后，目标 Settings 导航栏仍未出现。失败位置为 `openDisplayTextSettings`，发生在第一次进入系统设置、修改降低透明度之前；SignDock 未启动，因此该结果没有覆盖目标 App 的辅助功能流程。保留失败及[原始附件](https://github.com/HamizDev/SignDock/actions/runs/49000576276/artifacts/16628414306)，不跳过测试、不将目视检查替代为自动化通过。本轮停止重复尝试，后续单独修复系统 Settings 自动化。
 
 ## 必须用真实设备/账号验收
 
@@ -27,12 +54,13 @@
 | Apple API | 官方团队 key 权限、选中证书精确匹配、设备、生成/复用每组件 profile | 无账号 API key，未执行 |
 | 真正 Apple profile | CMS 完整性、证书授权、旧 App ID Prefix、扩展能力 | 只有合成测试材料 |
 | 吊销检测 | 网络正常/断网/明确吊销响应/Apple 链获取 | API已接；未以真实吊销证书执行 |
-| 签名 IPA 安装 | Ad Hoc/开发签名、目标 UDID、主 App+小组件实际启动 | 无连接的 iPhone，未执行 |
+| 签名 IPA 安装 | Ad Hoc/开发签名、目标 UDID、主 App+小组件实际启动 | 用户已确认 Build 3 在手机安装；Build 4 与实际签名结果仍待设备反馈 |
 | 灵动岛 | 开始、进度、取消、失败、系统关闭 Live Activities | 编译目标及状态代码；待真机 |
 | 后台 | 锁屏、切后台、系统终止、取消清理 | 待真机；不宣称无限后台 |
 | 快捷指令 | 文件输入、默认身份、返回 IPA、同时调用防串包 | App Intents 已接入；系统交接待真机 |
 | 安装服务 | 自有域名 TLS、上传、系统安装提示、到期与删除 | 服务逻辑自动测试；未部署公网/真机 |
 | 软件源 | 实际源刷新、取消大文件、空间不足 | 合成源与文件测试；真实源选择由用户 |
+| 其他设备布局 | iPad、iOS 17 运行时及用户 iOS 27.3 RC | 未在这些设备/系统上执行本轮 UI 测试 |
 
 ## 重要区分
 
