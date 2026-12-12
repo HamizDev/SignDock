@@ -2,11 +2,21 @@
 
 ## 自动验证
 
-- 当前批次：0.0.1 (3)，本地实现已接入所有初版功能；原生构建和 Swift 测试以本次 GitHub Actions 结果为准。
-- Python 安装服务测试：6 项，在本地实际执行通过。验证了授权、hash、IPA 元数据、路径、限时下载、Range 和删除。
-- Swift 签名集成测试：生成临时 P12、CMS profile 与 Mach-O 主 App/扩展/Framework；由 OpenSSL 交叉验证生成的 CMS。待当前 CI 执行确认。
-- iOS 测试：证书事务/状态、描述文件匹配、IPA 映射、安装链接、软件源与文件库存储边界。待当前 CI 执行确认。
-- 旧 Build 2 的成功构建不能作为本批次通过的依据。
+- 当前批次：**0.0.1 (3)**，代码提交 `9b59a2deeaae59932bfb7eeb33de6a63edd46c9d`。
+- [GitHub Actions 验证记录](https://github.com/HamizDev/SignDock/actions/runs/48984248222)，工具链 Xcode 16.4 (16F6)。
+- Python 安装服务测试：**6 项通过**，本地与当前 CI 均实际执行。验证授权、hash、IPA 元数据、路径、限时下载、Range 和删除。
+- Swift 签名集成测试：**14 项通过**。生成临时 P12、CMS profile 与 Mach-O 主 App/扩展/Framework，由 OpenSSL 交叉验证生成的 CMS；覆盖旧 App ID Prefix、目录别名、错密码、篡改、缺少扩展 profile、设备不匹配和取消。
+- iOS 18.5 / iPhone 16 Pro 模拟器：**35 项通过**，覆盖证书事务/状态、描述文件匹配、IPA 映射、安装链接、软件源与文件库存储。
+- iPhone arm64 Release 构建及 IPA 归档检查：**通过**。主 App 和进度扩展的版本均为 0.0.1 (3)，最低 iOS 17.0。
+- 合计 **55 项自动测试通过**。上述运行中的模拟器测试步骤成功，后续截图步骤因目标模拟器处于 Shutdown 状态失败；已补齐截图前的设备选择、启动及 App 安装步骤，截图流程另行验证。
+
+## 当前构建产物
+
+- `SignDock-0.0.1-build3-unsigned.ipa`，6,550,741 字节；尚未使用 Apple 开发者身份签名。
+- SHA-256：`10fe3f7c2185c3613407d632c8c11ec196a3930d7651993c17953729ade5bc4e`。
+- 包内主 App 为 `com.hamizdev.signdock`，进度扩展为 `com.hamizdev.signdock.progress`，需要分别匹配签名配置。
+- 已从实际 IPA 解析 `Metadata.appintents/extract.actionsdata`，确认包含打开工作区、导入 IPA、签名 IPA 三个动作和三个 App Shortcut。
+- Xcode 16.4 的 SSU 训练阶段仍输出非阻断的 `Unable to parse extract.actionsdata` 诊断；最终动作元数据和 NLU 资源均已生成。系统内动作发现、文件交接和语音触发仍列在真机验收中，不以元数据存在代替运行测试。
 
 ## 必须用真实设备/账号验收
 

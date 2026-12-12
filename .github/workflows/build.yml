@@ -64,10 +64,22 @@ jobs:
         run: xcodebuild -project SignDock.xcodeproj -scheme SignDock -configuration Debug -destination "platform=iOS Simulator,id=$SIGNDOCK_SIM_ID" -parallel-testing-enabled NO -derivedDataPath DerivedData -resultBundlePath artifacts/SignDockTests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Capture workspace screenshot
         run: |
-          xcrun simctl terminate "$SIGNDOCK_SIM_ID" com.hamizdev.signdock || true
-          xcrun simctl launch "$SIGNDOCK_SIM_ID" com.hamizdev.signdock -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+          set -euo pipefail
+          xcrun simctl list devices available -j > artifacts/devices-after-test.json
+          SIGNDOCK_PREVIEW_ID="$(python3 - <<'PY'
+          import json, os
+          groups = json.load(open('artifacts/devices-after-test.json'))['devices']
+          booted = [d for group in groups.values() for d in group if d['state'] == 'Booted' and 'iPhone' in d['name']]
+          print(booted[0]['udid'] if booted else os.environ['SIGNDOCK_SIM_ID'])
+          PY
+          )"
+          xcrun simctl boot "$SIGNDOCK_PREVIEW_ID" || true
+          xcrun simctl bootstatus "$SIGNDOCK_PREVIEW_ID" -b
+          xcrun simctl install "$SIGNDOCK_PREVIEW_ID" DerivedData/Build/Products/Debug-iphonesimulator/SignDock.app
+          xcrun simctl terminate "$SIGNDOCK_PREVIEW_ID" com.hamizdev.signdock || true
+          xcrun simctl launch "$SIGNDOCK_PREVIEW_ID" com.hamizdev.signdock -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
           sleep 2
-          xcrun simctl io "$SIGNDOCK_SIM_ID" screenshot artifacts/SignDock-workspace.png
+          xcrun simctl io "$SIGNDOCK_PREVIEW_ID" screenshot artifacts/SignDock-workspace.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
