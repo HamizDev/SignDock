@@ -92,7 +92,7 @@ test_product=obj('file:tests.product',isa='PBXFileReference',explicitFileType='w
 uitest_product=obj('file:uitests.product',isa='PBXFileReference',explicitFileType='wrapper.cfbundle',includeInIndex='0',path='SignDockUITests.xctest',sourceTree='BUILT_PRODUCTS_DIR')
 embed=obj('build:embed.widget',isa='PBXBuildFile',fileRef=widget_product,settings={'ATTRIBUTES':['RemoveHeadersOnCopy']})
 embed_phase=phase('app.embed','PBXCopyFilesBuildPhase',[embed],dstPath='',dstSubfolderSpec='13',name='Embed App Extensions')
-common={'CODE_SIGN_STYLE':'Automatic','CURRENT_PROJECT_VERSION':'8','MARKETING_VERSION':'0.0.1','IPHONEOS_DEPLOYMENT_TARGET':'17.0','SWIFT_VERSION':'5.0','TARGETED_DEVICE_FAMILY':'1,2','PRODUCT_NAME':'$(TARGET_NAME)','SUPPORTED_PLATFORMS':'iphoneos iphonesimulator','SWIFT_EMIT_LOC_STRINGS':'YES'}
+common={'CODE_SIGN_STYLE':'Automatic','CURRENT_PROJECT_VERSION':'9','MARKETING_VERSION':'0.0.1','IPHONEOS_DEPLOYMENT_TARGET':'17.0','SWIFT_VERSION':'5.0','TARGETED_DEVICE_FAMILY':'1,2','PRODUCT_NAME':'$(TARGET_NAME)','SUPPORTED_PLATFORMS':'iphoneos iphonesimulator','SWIFT_EMIT_LOC_STRINGS':'YES'}
 app_settings=dict(common,PRODUCT_BUNDLE_IDENTIFIER='com.hamizdev.signdock',GENERATE_INFOPLIST_FILE='YES',INFOPLIST_FILE='SignDock/Info.plist',ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',LD_RUNPATH_SEARCH_PATHS=['$(inherited)','@executable_path/Frameworks'])
 app_settings['ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES'] = ['DockIconTeal', 'DockIconAmber', 'DockIconRose']
 app_debug={'CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]':'YES','CODE_SIGN_STYLE[sdk=iphonesimulator*]':'Manual','CODE_SIGN_IDENTITY[sdk=iphonesimulator*]':'-','CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]':'scripts/Simulator.entitlements'}

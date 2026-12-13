@@ -9,8 +9,61 @@ import ZIPFoundation
 /// process. They are not Apple credentials, never touch Keychain, and cannot
 /// authorize installation on an iPhone. Tests prove local signing integrity.
 final class SigningServiceTests: XCTestCase {
-    func testUserLibraryLinksToSelectedComponentAndGetsItsOwnSignature() async throws {
+    func testProfileSelectionPrefersWildcardForOrdinaryAppAndValidatesRequestedValues() throws {
         let fixture = try Fixture()
+        defer { fixture.remove() }
+        let original = try IPAEditor.inspect(fixture.input).components[0]
+        func target(_ values: [String: Any]) throws -> AppSigningTarget {
+            let bytes = try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+            return AppSigningTarget(report: .init(component: original, contents: bytes, associatedBundle: nil,
+                embeddedProfile: nil, issue: nil), bundle: original.bundle, associatedBundle: nil)
+        }
+        let wildcard = try fixture.profile(bundle: "com.example.*")
+        let explicit = try fixture.profile(bundle: original.bundle)
+        let candidates = [AssessedProfiles.Candidate(data: explicit, name: "Exact"),
+                          AssessedProfiles.Candidate(data: wildcard, name: "Wildcard")]
+        let plain = try target([:])
+        let ordinary = AssessedProfiles.select(targets: [plain], local: candidates, certificate: fixture.material.certificate, udid: nil, overrides: [:])
+        XCTAssertEqual(ordinary.accepted[plain.bundle], wildcard)
+        let selected = AssessedProfiles.select(targets: [plain], local: candidates, certificate: fixture.material.certificate, udid: nil,
+            overrides: [plain.bundle: try ProfileMetadata(explicit).uuid])
+        XCTAssertEqual(selected.accepted[plain.bundle], explicit)
+        let push = try target(["aps-environment": "production"])
+        XCTAssertEqual(push.capabilities, [.push])
+        let unauthorized = AssessedProfiles.select(targets: [push], local: candidates, certificate: fixture.material.certificate, udid: nil, overrides: [:])
+        XCTAssertTrue(unauthorized.accepted.isEmpty)
+        XCTAssertTrue(unauthorized.explanation[push.bundle]?.contains("aps-environment") == true)
+        let correct = try fixture.profile(bundle: original.bundle, extraEntitlements: ["aps-environment": "development"])
+        let verified = AssessedProfiles.select(targets: [push], local: candidates + [.init(data: correct, name: nil)],
+                                               certificate: fixture.material.certificate, udid: nil, overrides: [:])
+        XCTAssertEqual(verified.accepted[push.bundle], correct)
+        let manual = try target(["com.apple.security.application-groups": ["group.example.demo"]])
+        XCTAssertEqual(manual.manualKeys, ["com.apple.security.application-groups"])
+    }
+
+    func testImportReadsOriginalEntitlementsFromTheAppAndExtension() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let archive = try Archive(url: fixture.input, accessMode: .update)
+        let main = ["aps-environment": "production"]
+        let extensionRequest = ["com.apple.developer.associated-domains": ["applinks:example.test"]]
+        for (path, requests) in [("Payload/Main.app/Entitlements.plist", main as [String: Any]),
+                                 ("Payload/Main.app/PlugIns/Share.appex/Entitlements.plist", extensionRequest as [String: Any])] {
+            let data = try PropertyListSerialization.data(fromPropertyList: requests, format: .xml, options: 0)
+            try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count)) { offset, size in
+                data.subdata(in: Int(offset)..<Int(offset) + size)
+            }
+        }
+        let info = try IPAEditor.inspect(fixture.input)
+        let reports = try IPAEntitlementReport.inspect(fixture.input, info: info)
+        XCTAssertEqual(reports.map(\.component.bundle), [Fixture.mainID, Fixture.extensionID])
+        XCTAssertEqual(reports.first?.values["aps-environment"] as? String, "production")
+        XCTAssertEqual(reports.last?.values["com.apple.developer.associated-domains"] as? [String], ["applinks:example.test"])
+        XCTAssertTrue(reports.allSatisfy { $0.issue == nil })
+    }
+
+    func testUserLibraryLinksToSelectedComponentAndGetsItsOwnSignature() async throws {
+        let fixture = try Fixture(codeOffset: 0x400)
         defer { fixture.remove() }
         let input = try Archive(url: fixture.input, accessMode: .read)
         let helper = try fixture.read(input, "Payload/Main.app/Frameworks/Helper.framework/Helper")
@@ -29,6 +82,22 @@ final class SigningServiceTests: XCTestCase {
             .init(path: "@loader_path/SignDockLibraries/Library.dylib", weak: true)))
         let root = try fixture.read(output, "Payload/Main.app/Main")
         XCTAssertFalse(try RorkSigner.dylibLoadCommands(in: root).contains { $0.path.contains("SignDockLibraries") })
+    }
+
+    func testLibraryThatConsumesSignatureSpaceLeavesNoPartialIPA() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let input = try Archive(url: fixture.input, accessMode: .read)
+        let dylib = try fixture.read(input, "Payload/Main.app/Frameworks/Helper.framework/Helper")
+        let library = fixture.root.appendingPathComponent("Library.dylib")
+        try dylib.write(to: library)
+        let original = try Data(contentsOf: fixture.input)
+        var request = fixture.request(profiles: try fixture.profiles())
+        request.libraries = [SigningLibrary(file: library, componentPath: "Payload/Main.app/PlugIns/Share.appex/Info.plist",
+            sha256: dylib.fingerprint, weak: true)]
+        await assertFails(request)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.output.path))
+        XCTAssertEqual(try Data(contentsOf: fixture.input), original)
     }
     func testDevelopmentCertificateRequestCanBeRecoveredAndUsedToSign() async throws {
         let fixture = try Fixture()
@@ -244,7 +313,7 @@ private final class Fixture {
     private let certificateURL: URL
     private let keyURL: URL
 
-    init() throws {
+    init(codeOffset: Int = 0x100) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("SignDock-CI-" + UUID().uuidString, isDirectory: true)
         input = root.appendingPathComponent("Input.ipa"); output = root.appendingPathComponent("Output.ipa")
         certificateURL = root.appendingPathComponent("synthetic-cert.pem"); keyURL = root.appendingPathComponent("synthetic-key.pem")
@@ -278,7 +347,7 @@ private final class Fixture {
                 "CFBundleVersion": "1", "MinimumOSVersion": "17.0", "CFBundlePackageType": path.hasSuffix("framework") ? "FMWK" : "APPL"]
             try add(try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
                     path: path + "/Info.plist", archive: archive)
-            var code = Self.executable()
+            var code = Self.executable(codeOffset: codeOffset)
             if path.hasSuffix("framework") { Self.writeWord(6, at: 12, to: &code) }
             try add(code, path: path + "/" + executable, archive: archive)
         }
@@ -288,14 +357,15 @@ private final class Fixture {
     func remove() { try? FileManager.default.removeItem(at: root) }
 
     func profile(bundle: String, expired: Bool = false, devices: [String]? = nil, streamingCMS: Bool = false,
-                 prefix: String = Fixture.team, developerCertificate: Data? = nil) throws -> Data {
+                 prefix: String = Fixture.team, developerCertificate: Data? = nil, extraEntitlements: [String: Any] = [:]) throws -> Data {
+        var entitlements: [String: Any] = ["application-identifier": prefix + "." + bundle,
+            "com.apple.developer.team-identifier": Self.team, "get-task-allow": true, "keychain-access-groups": [prefix + ".*"]]
+        entitlements.merge(extraEntitlements) { _, value in value }
         var plist: [String: Any] = ["Name": "Synthetic CI ONLY", "UUID": UUID().uuidString,
             "CreationDate": Date().addingTimeInterval(-3600), "ExpirationDate": Date().addingTimeInterval(expired ? -60 : 3600),
             "TeamIdentifier": [Self.team], "ApplicationIdentifierPrefix": [prefix],
             "DeveloperCertificates": [developerCertificate ?? material.certificate], "ProvisionsAllDevices": devices == nil,
-            "Entitlements": ["application-identifier": prefix + "." + bundle,
-                "com.apple.developer.team-identifier": Self.team, "get-task-allow": true,
-                "keychain-access-groups": [prefix + ".*"]]]
+            "Entitlements": entitlements]
         if let devices { plist["ProvisionedDevices"] = devices }
         let input = root.appendingPathComponent(UUID().uuidString + ".plist")
         let output = root.appendingPathComponent(UUID().uuidString + ".mobileprovision")
@@ -356,11 +426,12 @@ private final class Fixture {
 
     /// Minimal 64-bit Mach-O with a __TEXT section and spare load-command room.
     /// It is a synthetic signing input, not an executable app for device testing.
-    static func executable() -> Data {
-        var data = Data(repeating: 0, count: 0x130)
+    static func executable(codeOffset: Int = 0x100) -> Data {
+        let length = codeOffset + 0x30
+        var data = Data(repeating: 0, count: length)
         let words: [(Int, UInt32)] = [(0, 0xfeedfacf), (4, 0x0100000c), (12, 2), (16, 1), (20, 152),
-            (32, 0x19), (36, 152), (64, 0x1000), (80, 0x130), (88, 7), (92, 5), (96, 1),
-            (136, 0x100), (144, 0x20), (152, 0x100), (156, 2), (168, 0x80000400)]
+            (32, 0x19), (36, 152), (64, 0x1000), (80, UInt32(length)), (88, 7), (92, 5), (96, 1),
+            (136, UInt32(codeOffset)), (144, 0x20), (152, UInt32(codeOffset)), (156, 2), (168, 0x80000400)]
         for (offset, value) in words {
             writeWord(value, at: offset, to: &data)
         }

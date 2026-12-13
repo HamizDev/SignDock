@@ -105,7 +105,7 @@ struct CertificateCapabilitiesView: View {
     }
 }
 
-private struct CapabilityRow: View {
+struct CapabilityRow: View {
     let entry: CertificateCapability
     @State private var expanded = false
 

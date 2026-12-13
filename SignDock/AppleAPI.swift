@@ -16,6 +16,7 @@ struct Resource: Decodable, Identifiable, Sendable {
         let profileType: String?
         let profileState: String?
         let profileContent: String?
+        let capabilityType: String?
     }
     let id: String
     let type: String
@@ -171,10 +172,34 @@ final class AppleAPI {
         return exact.first
     }
 
+    func bundleIdentifiers() async throws -> [Resource] {
+        try await list("bundleIds", query: [.init(name: "fields[bundleIds]", value: "name,identifier,platform")])
+            .filter { ["IOS", "UNIVERSAL"].contains($0.attributes.platform ?? "") }
+    }
+
     func createBundle(identifier: String) async throws -> Resource {
-        let name = "SignDock " + identifier.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "-", with: " ")
+        let name = "SignDock " + identifier.replacingOccurrences(of: ".", with: " ")
+            .replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "*", with: "Wildcard")
         let body: [String: Any] = ["data": ["type": "bundleIds", "attributes": ["identifier": identifier, "name": String(name.prefix(80)), "platform": "IOS"]]]
         return try await request(Envelope<Resource>.self, url: endpoint("bundleIds"), body: body).data
+    }
+
+    func capabilities(bundleID: String) async throws -> Set<String> {
+        let records = try await list("bundleIds/\(bundleID)/bundleIdCapabilities",
+                                     query: [.init(name: "fields[bundleIdCapabilities]", value: "capabilityType")])
+        return Set(records.compactMap(\.attributes.capabilityType))
+    }
+
+    func enableCapability(_ capability: AppleAppCapability, bundleID: String) async throws {
+        let body: [String: Any] = ["data": [
+            "type": "bundleIdCapabilities",
+            "attributes": ["capabilityType": capability.rawValue],
+            "relationships": ["bundleId": ["data": ["type": "bundleIds", "id": bundleID]]]
+        ]]
+        let receipt = try await request(Envelope<Resource>.self, url: endpoint("bundleIdCapabilities"), body: body).data
+        guard receipt.type == "bundleIdCapabilities", receipt.attributes.capabilityType == capability.rawValue else {
+            throw DockError.invalid("Apple 返回了不同的能力记录，请刷新后重试。")
+        }
     }
 
     func profiles(bundleID: String) async throws -> [Resource] {

@@ -6,6 +6,7 @@ struct WorkspaceView: View {
     @ObservedObject var workspace: SigningWorkspaceModel
     @ObservedObject var certificates: CertificateStore
     @ObservedObject var library: IPALibraryStore
+    @ObservedObject var account: DockModel
     let onProvision: (String) -> Void
     @State private var importing = false
     @State private var updatingProject: WorkspaceProject?
@@ -15,6 +16,11 @@ struct WorkspaceView: View {
     @State private var resetEdits = false
     @State private var deletingProject: WorkspaceProject?
     @State private var installResult = false
+    @State private var assessment: AssessedProfiles?
+    @State private var showAutomatic = false
+    @State private var automaticCompleted = false
+    @State private var automaticInstall = false
+    @State private var checkingProfiles = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -73,19 +79,16 @@ struct WorkspaceView: View {
                     } else if !workspace.busy {
                         DockGlassGroup {
                             VStack(alignment: .leading, spacing: 12) {
-                                Button {
-                                    Task {
-                                        do { _ = try await workspace.sign(certificates: certificates, library: library) }
-                                        catch { workspace.message = error.localizedDescription }
-                                    }
-                                } label: { Label("签名并校验 IPA", systemImage: "signature") }
+                                Button { prepareSigning(install: false) } label: {
+                                    Label(offerProvisioning ? "自动配签并签名" : "签名并校验 IPA", systemImage: "signature")
+                                }
                                 .dockActionStyle(.primary)
-                                .disabled(certificates.selectedIdentityID == nil || workspace.isAutomating)
+                                .disabled(certificates.selectedIdentityID == nil || workspace.isAutomating || checkingProfiles)
                                 Button {
                                     signAndInstall()
                                 } label: { Label("签名并安装", systemImage: "arrow.down.app") }
                                 .dockActionStyle()
-                                .disabled(certificates.selectedIdentityID == nil || workspace.isAutomating)
+                                .disabled(certificates.selectedIdentityID == nil || workspace.isAutomating || checkingProfiles)
                                 Button("只保存编辑后的 IPA") { Task { await workspace.exportEdited(library: library) } }
                                     .dockActionStyle(.secondary).disabled(workspace.isAutomating)
                             }
@@ -125,6 +128,10 @@ struct WorkspaceView: View {
         .accessibilityIdentifier("screen.workspace")
         .navigationTitle("工作区")
         .task { await workspace.restore(library: library) }
+        .task(id: assessmentKey) {
+            let result = await workspace.inspectProfiles(certificates: certificates)
+            if !Task.isCancelled { assessment = result }
+        }
         .onChange(of: scenePhase) { if scenePhase != .active { workspace.flushDraft() } }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -166,6 +173,11 @@ struct WorkspaceView: View {
                 Task { await workspace.downloadIPA(url, library: library, updateProject: current?.id) }
             }
         }
+        .sheet(isPresented: $showAutomatic, onDismiss: completeAutomaticSigning) {
+            AutomaticSigningView(workspace: workspace, certificates: certificates, account: account) {
+                automaticCompleted = true
+            }
+        }
         .task(id: photo) { await setIcon() }
         .confirmationDialog("还原此项目的编辑？", isPresented: $resetEdits, titleVisibility: .visible) {
             Button("还原原始名称、标识和图标", role: .destructive) { workspace.resetDraft() }
@@ -194,12 +206,57 @@ struct WorkspaceView: View {
     }
 
     private func signAndInstall() {
+        prepareSigning(install: true)
+    }
+
+    private var offerProvisioning: Bool {
+        guard let assessment, account.credentials != nil else { return false }
+        return assessment.accepted.count < workspace.signingTargets.count
+    }
+
+    private var assessmentKey: [String] {
+        [workspace.source?.absoluteString ?? "", certificates.selectedIdentityID ?? "", workspace.deviceUDID]
+        + workspace.mappedComponents.map(\.bundle)
+        + workspace.profileOverrides.sorted(by: { $0.key < $1.key }).map { $0.key + ":" + $0.value }
+        + certificates.profiles.map { $0.id + "/" + $0.importedAt.timeIntervalSinceReferenceDate.description }
+    }
+
+    private func prepareSigning(install: Bool) {
+        guard !checkingProfiles, !workspace.busy else { return }
+        checkingProfiles = true
         Task {
-            do {
-                _ = try await workspace.sign(certificates: certificates, library: library)
-                installResult = true
-            } catch { workspace.message = error.localizedDescription }
+            defer { checkingProfiles = false }
+            let input = assessmentKey
+            let current = await workspace.inspectProfiles(certificates: certificates)
+            guard input == assessmentKey, let current else { return }
+            assessment = current
+            if current.accepted.count == workspace.signingTargets.count {
+                await runSigning(install: install)
+            } else if account.credentials != nil {
+                automaticInstall = install
+                automaticCompleted = false
+                showAutomatic = true
+            } else {
+                let issues = workspace.signingTargets.compactMap { target in
+                    current.explanation[target.bundle].map { "\(target.bundle) · \($0)" }
+                }
+                workspace.message = issues.joined(separator: "\n") + "\n可以导入匹配的描述文件，或在开发者管理配置团队 API 密钥后自动配签。"
+            }
         }
+    }
+
+    private func completeAutomaticSigning() {
+        guard automaticCompleted else { return }
+        automaticCompleted = false
+        let install = automaticInstall
+        Task { await runSigning(install: install) }
+    }
+
+    private func runSigning(install: Bool) async {
+        do {
+            _ = try await workspace.sign(certificates: certificates, library: library)
+            installResult = install
+        } catch { workspace.message = error.localizedDescription }
     }
 
     private func importFile(updating project: WorkspaceProject? = nil) {
@@ -323,6 +380,20 @@ struct WorkspaceView: View {
                         .font(.caption.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
                     } else { Text(component.bundle).font(.caption.monospaced()).textSelection(.enabled) }
                     componentPicker(component)
+                    if let selected = assessment?.profileNames[component.bundle] {
+                        Label(selected, systemImage: "checkmark.seal")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if let issue = assessment?.explanation[component.bundle] {
+                        Label(issue, systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                    if let target = workspace.signingTargets.first(where: { $0.report.component.path == component.path }) {
+                        NavigationLink {
+                            OriginalEntitlementsView(report: target.report)
+                        } label: {
+                            Label("查看原始权限", systemImage: "checklist")
+                        }
+                    }
                     if component.path != workspace.info?.components.first?.path {
                         Button("为此组件准备描述文件") { onProvision(component.bundle) }.font(.caption)
                     }

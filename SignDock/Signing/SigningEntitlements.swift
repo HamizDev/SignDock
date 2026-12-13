@@ -6,6 +6,8 @@ import RorkSign
 /// must be authorized by that component's profile; incompatible capabilities are
 /// surfaced to the user instead of silently disappearing from the signed app.
 enum SigningEntitlements {
+    static let managedKeys = Set(["application-identifier", "com.apple.developer.team-identifier", "get-task-allow",
+                                  "keychain-access-groups", "beta-reports-active"])
     static func prepare(original: [String: Any], allowed: [String: Any], bundleID: String,
                         teamID: String, associatedBundleID: String?, appIdentifierPrefix: String? = nil,
                         associatedAppIdentifierPrefix: String? = nil) throws -> [String: Any] {
@@ -25,6 +27,9 @@ enum SigningEntitlements {
         let oldApplicationID = original["application-identifier"] as? String
         let oldPrefix = oldApplicationID?.split(separator: ".", maxSplits: 1).first.map(String.init)
         var groups: [String] = []
+        if original["keychain-access-groups"] != nil && !(original["keychain-access-groups"] is [String]) {
+            throw DockError.invalid("\(bundleID)：原始钥匙串访问组的类型无效。")
+        }
         for originalGroup in original["keychain-access-groups"] as? [String] ?? [] {
             let group: String
             if originalGroup == oldApplicationID {
@@ -42,11 +47,10 @@ enum SigningEntitlements {
         }
         result["keychain-access-groups"] = groups
 
-        let managed = Set(["application-identifier", "com.apple.developer.team-identifier", "get-task-allow",
-                           "keychain-access-groups", "beta-reports-active"])
         let associated = Set(["associated-application-identifier", "com.apple.developer.associated-application-identifier"])
         let environment = Set(["aps-environment", "com.apple.developer.icloud-container-environment"])
-        for (key, requested) in original where !managed.contains(key) {
+        for key in original.keys.sorted() where !managedKeys.contains(key) {
+            guard let requested = original[key] else { continue }
             guard let permitted = allowed[key] else {
                 throw DockError.invalid("\(bundleID)：描述文件未授权能力 \(key)。请选择包含该能力的描述文件。")
             }
@@ -91,30 +95,25 @@ enum SigningEntitlements {
 
     static func read(from executableData: Data) throws -> [String: Any] {
         let signatures = try RorkSigner.readEmbeddedCodeSignatures(in: executableData)
-        var entitlementData: Data?
-        var result: [String: Any] = [:]
+        var result: [String: Any]?
         for signature in signatures {
-            guard let xml = signature.firstSlot(5) else {
-                if signature.firstSlot(7) != nil {
-                    throw DockError.invalid("此可执行文件只有 DER 权限数据，暂不能安全保留其能力。")
+            let der = try signature.firstSlot(7).map { try DEREntitlements.decode($0.data) }
+            let request: [String: Any]
+            if let xml = signature.firstSlot(5) {
+                guard xml.data.count > 8, xml.data.count <= 4_000_000,
+                      let dictionary = try PropertyListSerialization.propertyList(
+                        from: xml.data.dropFirst(8), options: [], format: nil
+                      ) as? [String: Any] else { throw DockError.invalid("可执行文件的权限数据损坏。") }
+                if let der, !NSDictionary(dictionary: dictionary).isEqual(to: der) {
+                    throw DockError.invalid("同一组件的 XML 和 DER 权限不一致。")
                 }
-                continue
+                request = dictionary
+            } else { request = der ?? [:] }
+            if let result, !NSDictionary(dictionary: result).isEqual(to: request) {
+                throw DockError.invalid("同一可执行文件的不同架构请求了不同权限，无法安全统一签名。")
             }
-            guard xml.data.count > 8, xml.data.count <= 4_000_000,
-                  let dictionary = try PropertyListSerialization.propertyList(
-                    from: xml.data.dropFirst(8), options: [], format: nil
-                  ) as? [String: Any] else { throw DockError.invalid("可执行文件的权限数据损坏。") }
-            let normalized = try PropertyListSerialization.data(fromPropertyList: dictionary, format: .binary, options: 0)
-            if let entitlementData, normalized != entitlementData {
-                // NSDictionary equality avoids dependence on dictionary order in
-                // the serialization while still rejecting differing requests.
-                guard NSDictionary(dictionary: result).isEqual(to: dictionary) else {
-                    throw DockError.invalid("同一可执行文件的不同架构请求了不同权限，无法安全统一签名。")
-                }
-            }
-            entitlementData = normalized
-            result = dictionary
+            result = request
         }
-        return result
+        return result ?? [:]
     }
 }

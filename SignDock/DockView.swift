@@ -108,7 +108,8 @@ struct DockView: View {
 
     private var workspacePage: some View {
         NavigationStack {
-            WorkspaceView(workspace: state.workspace, certificates: certificates, library: state.library, onProvision: state.provision)
+            WorkspaceView(workspace: state.workspace, certificates: certificates, library: state.library,
+                          account: model, onProvision: state.provision)
         }
     }
 

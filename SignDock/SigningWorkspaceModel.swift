@@ -20,6 +20,7 @@ final class SigningWorkspaceModel: ObservableObject {
     @Published private(set) var transferProgress: TransferProgress?
     @Published private(set) var downloading = false
     @Published private(set) var projectsError: String?
+    @Published private(set) var entitlementReports: [IPAEntitlementReport] = []
     @Published var confirmingInstall = false
     @Published private(set) var busy = false
     @Published private(set) var canCancel = false
@@ -56,6 +57,28 @@ final class SigningWorkspaceModel: ObservableObject {
             let automatic = component.bundle.hasPrefix(info.bundle + ".") ? main + component.bundle.dropFirst(info.bundle.count) : component.bundle
             return .init(path: component.path, bundle: index == 0 ? main : componentOverrides[component.path] ?? automatic)
         }
+    }
+
+    var signingTargets: [AppSigningTarget] {
+        let mapped = mappedComponents
+        return mapped.compactMap { component in
+            guard let report = entitlementReports.first(where: { $0.component.path == component.path }) else { return nil }
+            let associatedPath = entitlementReports.first { $0.component.bundle == report.associatedBundle }?.component.path
+            let associated = mapped.first { $0.path == associatedPath }?.bundle ?? report.associatedBundle
+            return AppSigningTarget(report: report, bundle: component.bundle, associatedBundle: associated)
+        }
+    }
+
+    func inspectProfiles(certificates: CertificateStore) async -> AssessedProfiles? {
+        guard let selected = certificates.selectedIdentity, !signingTargets.isEmpty else { return nil }
+        let targets = signingTargets
+        let candidates = certificates.profiles.map { AssessedProfiles.Candidate(data: $0.data, name: $0.name) }
+        let udid = deviceUDID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let overrides = profileOverrides
+        return await Task.detached(priority: .userInitiated) {
+            AssessedProfiles.select(targets: targets, local: candidates, certificate: selected.certificateDER,
+                                    udid: udid.isEmpty ? nil : udid, overrides: overrides)
+        }.value
     }
 
     func clearResult() { result = nil; resultInfo = nil }
@@ -151,6 +174,7 @@ final class SigningWorkspaceModel: ObservableObject {
         if next.currentID == project.id {
             next.currentID = nil
             info = nil
+            entitlementReports = []
             source = nil
             sourceItemID = nil
             clearResult()
@@ -237,8 +261,11 @@ final class SigningWorkspaceModel: ObservableObject {
                 local = url
                 itemID = library.items.first { (try? library.fileURL(for: $0)) == url }?.id
             }
-            let reader = Task.detached(priority: .userInitiated) { try IPAEditor.inspect(local) }
-            let read = try await withTaskCancellationHandler(operation: { try await reader.value }, onCancel: { reader.cancel() })
+            let reader = Task.detached(priority: .userInitiated) {
+                let info = try IPAEditor.inspect(local)
+                return (info, try IPAEntitlementReport.inspect(local, info: info))
+            }
+            let (read, reports) = try await withTaskCancellationHandler(operation: { try await reader.value }, onCancel: { reader.cancel() })
             try Task.checkCancellation()
             var draft = WorkspaceDraft(read)
             var next = projects
@@ -270,6 +297,7 @@ final class SigningWorkspaceModel: ObservableObject {
                 }
             } else { next.currentID = nil }
             source = local; sourceItemID = itemID; info = read
+            entitlementReports = reports
             setDraft(draft)
             save(next)
             clearResult(); progress = 0; phase = ""
@@ -306,8 +334,12 @@ final class SigningWorkspaceModel: ObservableObject {
         let identity = try certificates.material(identityID: identityID)
         let targets = mappedComponents
         let udid = deviceUDID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let profiles = try certificates.profileData(for: targets.map(\.bundle), identityID: identityID,
-                                                   overrides: profileOverrides, deviceUDID: udid.isEmpty ? nil : udid)
+        let signingRequirements = signingTargets
+        guard signingRequirements.count == targets.count, !signingRequirements.isEmpty else {
+            throw DockError.invalid("尚未获得每个组件的权限清单。请重新载入 IPA。")
+        }
+        let savedProfiles = certificates.profiles.map { AssessedProfiles.Candidate(data: $0.data, name: $0.name) }
+        let overrides = profileOverrides
         let editedName = name, editedBundle = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
         let editedVersion = version, editedBuild = build, editedIcon = icon
         let selectedLibraries = try libraries.filter(\.enabled).map { library in
@@ -332,6 +364,16 @@ final class SigningWorkspaceModel: ObservableObject {
         }
         let worker = Task<LibraryItem, Error> {
             defer { try? FileManager.default.removeItem(at: directory) }
+            let checker = Task.detached(priority: .userInitiated) {
+                AssessedProfiles.select(targets: signingRequirements, local: savedProfiles, certificate: identity.certificate,
+                                        udid: udid.isEmpty ? nil : udid, overrides: overrides)
+            }
+            let assessment = await withTaskCancellationHandler(operation: { await checker.value }, onCancel: { checker.cancel() })
+            try Task.checkCancellation()
+            guard assessment.accepted.count == targets.count else {
+                let reasons = signingRequirements.compactMap { target in assessment.explanation[target.bundle].map { "\(target.bundle) · \($0)" } }
+                throw DockError.invalid(reasons.joined(separator: "\n"))
+            }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
             let prepared = directory.appendingPathComponent("Prepared.ipa")
             let output = directory.appendingPathComponent("Signed.ipa")
@@ -342,7 +384,7 @@ final class SigningWorkspaceModel: ObservableObject {
             _ = try await withTaskCancellationHandler(operation: { try await editor.value }, onCancel: { editor.cancel() })
             try Task.checkCancellation()
             let request = LocalSigningRequest(inputURL: prepared, outputURL: output, identity: identity,
-                                              profiles: profiles, deviceUDID: udid.isEmpty ? nil : udid,
+                                              profiles: assessment.accepted, deviceUDID: udid.isEmpty ? nil : udid,
                                               libraries: selectedLibraries)
             let signed = try await SigningService.sign(request, progress: { [weak self] update in
                 guard progressGate.accept(update.fraction) else { return }

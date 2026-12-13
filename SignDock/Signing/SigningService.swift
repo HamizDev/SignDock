@@ -200,7 +200,7 @@ enum SigningService {
             components: verified.components, size: verified.size)
     }
 
-    private struct ProfileMaterial {
+    struct ProfileMaterial {
         let data: Data
         let team: String
         let appIdentifierPrefix: String

@@ -23,7 +23,7 @@ enum IPAEditor {
     static func validBundle(_ id: String) -> Bool {
         id.count <= 155 && id.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", options: .regularExpression) != nil
     }
-    private static func read(_ archive: Archive, path: String) throws -> [String: Any] {
+    static func read(_ archive: Archive, path: String) throws -> [String: Any] {
         guard let entry = archive[path], entry.type == .file, entry.uncompressedSize <= plistLimit else {
             throw DockError.invalid("Missing or oversized Info.plist.")
         }
