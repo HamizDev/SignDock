@@ -7,7 +7,7 @@
 - 54 项 iOS 应用测试通过，包含 Build 9 的动态库项目记录向后兼容。
 - 已实测从文件工具导入 ZIP，并检查插件、来源和目标组件的截图。覆盖 iPhone 18 Pro [浅色](https://github.com/HamizDev/SignDock/actions/runs/49089310036/artifacts/16666612079)、[深色](https://github.com/HamizDev/SignDock/actions/runs/49089310036/artifacts/16667390005)及 [iPad](https://github.com/HamizDev/SignDock/actions/runs/49089310036/artifacts/16667496237)。首轮开关用例在整行中央产生点击，失败前的事件坐标与截图已核对。单独的复测提交将点击移到右侧开关。
 - [深色复测](https://github.com/HamizDev/SignDock/actions/runs/49091966672/artifacts/16668340735)三项界面用例通过。实测导入 ZIP 后点按开关，读回关闭状态，已核对关闭后的截图。复测提交只修改 XCTest 点击位置。
-- 首轮辅助功能场景在执行期间被取消。降低透明度以及实际 iPhone 安装后的插件加载仍待验证。
+- [辅助功能复测](https://github.com/HamizDev/SignDock/actions/runs/49091966672/artifacts/16668256512)在最大辅助功能字号和增强对比度下成功导入、关闭插件，已核对截图。系统设置的“显示与文字大小”导航用例仍失败，降低透明度和实际 iPhone 安装后的插件加载待验证。
 - [未签名 IPA](https://github.com/HamizDev/SignDock/actions/runs/49089310036/artifacts/16665268908)共 10,256,033 字节。已解包核对主应用和扩展的 Bundle ID、0.0.1 (10)、arm64、最低 iOS 17.0 和 iOS 27.2 SDK。SHA-256 为 `e6939895319601c3fec0c1a27c72394f58e76a5eb40e48717c64e512fe60b3be`。
 
 ## Build 9 自动配签
