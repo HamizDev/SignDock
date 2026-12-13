@@ -66,8 +66,9 @@ struct WorkspaceView: View {
                     NavigationLink {
                         ProjectLibrariesView(workspace: workspace)
                     } label: {
-                        Label("动态库 (\(workspace.libraries.filter(\.enabled).count))", systemImage: "puzzlepiece")
+                        Label("插件与动态库 (\(workspace.libraries.filter(\.enabled).count))", systemImage: "puzzlepiece")
                     }
+                    .accessibilityIdentifier("workspace.plugins")
                     .disabled(workspace.busy || workspace.isAutomating || workspace.projects.currentID == nil)
                 }
                 Section("处理") {
@@ -97,7 +98,7 @@ struct WorkspaceView: View {
                         Text("所有操作都生成新文件。只编辑的 IPA 需要签名后才能安装。")
                             .font(.caption).foregroundStyle(.secondary)
                         if workspace.libraries.contains(where: \.enabled) {
-                            Text("动态库会随签名结果保存。仅保存编辑时输出名称、标识、版本和图标。")
+                            Text("已启用的插件会打入签名后的 IPA。只保存编辑时输出名称、标识、版本和图标。")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }

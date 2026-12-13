@@ -130,6 +130,45 @@ final class SignDockUITests: XCTestCase {
     }
 
     @MainActor
+    func testPluginPackageFromFiles() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launch()
+        let files = UIDevice.current.userInterfaceIdiom == .pad ? app.buttons["文件"].firstMatch : app.tabBars.firstMatch.buttons["文件"]
+        tap(files)
+        tap(app.buttons["files.tools"])
+        let ipa = app.staticTexts["Plugin-Fixture.ipa"].firstMatch
+        XCTAssertTrue(ipa.waitForExistence(timeout: 10))
+        ipa.press(forDuration: 1)
+        tap(app.buttons["导入工作区"].firstMatch)
+        assertScreen("screen.workspace", title: "工作区", in: app)
+        let pluginRow = app.buttons["workspace.plugins"]
+        for _ in 0..<8 where !pluginRow.isHittable { app.swipeUp() }
+        XCTAssertTrue(waitFor(pluginRow, matching: "enabled == true && hittable == true"))
+
+        tap(files)
+        let zip = app.staticTexts["Plugins.zip"].firstMatch
+        if !zip.exists { tap(app.buttons["files.tools"]) }
+        XCTAssertTrue(zip.waitForExistence(timeout: 10))
+        zip.press(forDuration: 1)
+        tap(app.buttons["添加插件到当前项目"].firstMatch)
+        assertScreen("screen.workspace", title: "工作区", in: app)
+        for _ in 0..<8 where !pluginRow.isHittable { app.swipeUp() }
+        XCTAssertTrue(waitFor(pluginRow, matching: "enabled == true && hittable == true"))
+        tap(pluginRow)
+        assertScreen("screen.project-libraries", title: "插件与动态库", in: app)
+        XCTAssertTrue(app.buttons["project-libraries.import"].waitForExistence(timeout: 5))
+        let enabled = app.switches["Fixture.bundle"].firstMatch
+        for _ in 0..<5 where !enabled.isHittable { app.swipeUp() }
+        XCTAssertTrue(enabled.waitForExistence(timeout: 5))
+        XCTAssertEqual(enabled.value as? String, "1")
+        capture("project-plugins", in: app)
+        tap(enabled)
+        XCTAssertEqual(enabled.value as? String, "0")
+    }
+
+    @MainActor
     func testTabletNavigation() {
         continueAfterFailure = false
         let app = XCUIApplication()

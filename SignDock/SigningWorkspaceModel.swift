@@ -183,21 +183,22 @@ final class SigningWorkspaceModel: ObservableObject {
         if projectsError == nil { for item in removedLibraries { item.removeCopy() } }
     }
 
-    func importLibrary(_ url: URL) async {
-        guard !busy, let info, projects.currentID != nil else { return }
-        guard libraries.count < 32 else { message = "此项目最多可导入 32 个动态库。"; return }
+    func importPlugin(_ url: URL) async {
+        guard !busy, !isAutomating else { message = "请等待当前任务结束。"; return }
+        guard let info, projects.currentID != nil else { message = "请先打开要添加插件的 IPA 项目。"; return }
         busy = true
-        phase = "正在验证动态库"
+        message = ""
+        phase = "正在检查插件包"
         defer { busy = false; phase = "" }
+        let existing = libraries
         do {
-            let library = try await Task.detached(priority: .userInitiated) { try ProjectLibrary.copy(url, component: info.bundle) }.value
-            if libraries.contains(where: { $0.sha256 == library.sha256 && $0.fileName == library.fileName }) {
-                library.removeCopy()
-                throw DockError.invalid("此动态库已添加。")
-            }
-            libraries.append(library)
+            let additions = try await Task.detached(priority: .userInitiated) {
+                try ProjectLibrary.importPackage(url, component: info.bundle, existing: existing)
+            }.value
+            libraries.append(contentsOf: additions)
             clearResult()
             flushDraft()
+            message = "已导入 \(additions.count) 个插件。"
         } catch { message = error.localizedDescription }
     }
 
@@ -344,7 +345,7 @@ final class SigningWorkspaceModel: ObservableObject {
         let editedVersion = version, editedBuild = build, editedIcon = icon
         let selectedLibraries = try libraries.filter(\.enabled).map { library in
             guard let component = info?.components.first(where: { $0.bundle == library.componentBundle }) else {
-                throw DockError.invalid("\(library.fileName) 的目标组件已变化，请在动态库列表重新选择。")
+                throw DockError.invalid("\(library.fileName) 的目标组件已变化，请在插件列表重新选择。")
             }
             return SigningLibrary(file: library.file, componentPath: component.path, sha256: library.sha256, weak: library.weak)
         }

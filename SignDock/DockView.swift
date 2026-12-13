@@ -117,7 +117,11 @@ struct DockView: View {
         NavigationStack {
             IPAFileManagerView(store: state.library,
                 onOpen: { url in Task { await state.open(url) } },
-                onImportPackage: { url in Task { await state.open(url, importing: true) } })
+                onImportPackage: { url in Task { await state.open(url, importing: true) } },
+                onImportPlugin: { url in
+                    state.selection = .workspace
+                    Task { await state.workspace.importPlugin(url) }
+                })
         }
     }
 

@@ -57,6 +57,18 @@ final class ProjectAndFileToolsTests: XCTestCase {
         XCTAssertEqual(try WorkspaceProjects.load(from: index), state)
     }
 
+    func testExistingProjectLibraryRecordKeepsItsLinkOptions() throws {
+        let json = """
+        {"id":"7BA0BF9A-306C-4E18-A903-137F0F0A432A","fileName":"Library.dylib","sha256":"test",
+         "componentBundle":"com.example.app.share","enabled":false,"weak":true}
+        """
+        let library = try JSONDecoder().decode(ProjectLibrary.self, from: Data(json.utf8))
+        XCTAssertNil(library.packageName)
+        XCTAssertEqual(library.componentBundle, "com.example.app.share")
+        XCTAssertFalse(library.enabled)
+        XCTAssertTrue(library.weak)
+    }
+
     func testZipRoundTripAndUnsafePaths() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

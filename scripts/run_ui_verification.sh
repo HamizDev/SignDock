@@ -60,9 +60,14 @@ check_settings() {
 check_settings "artifacts/system-settings-$scenario.txt"
 
 tests=("-only-testing:SignDockUITests/SignDockUITests/$test_name")
-if [[ "${GITHUB_ACTIONS:-}" == true && ( "$scenario" == light || "$scenario" == dark ) ]]; then
-  python3 scripts/prepare_certificate_test.py
-  tests+=("-only-testing:SignDockUITests/SignDockUITests/testCertificateImport")
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  if [[ "$scenario" == light || "$scenario" == dark ]]; then
+    python3 scripts/prepare_certificate_test.py
+    tests+=("-only-testing:SignDockUITests/SignDockUITests/testCertificateImport")
+  else
+    python3 scripts/prepare_certificate_test.py --plugins-only
+  fi
+  tests+=("-only-testing:SignDockUITests/SignDockUITests/testPluginPackageFromFiles")
 fi
 
 test_status=0

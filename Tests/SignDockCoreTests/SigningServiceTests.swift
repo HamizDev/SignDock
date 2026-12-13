@@ -84,6 +84,95 @@ final class SigningServiceTests: XCTestCase {
         XCTAssertFalse(try RorkSigner.dylibLoadCommands(in: root).contains { $0.path.contains("SignDockLibraries") })
     }
 
+    func testZipPluginsKeepFrameworkAndResourcesAndSignForSelectedComponents() async throws {
+        let fixture = try Fixture(codeOffset: 0x400)
+        defer { fixture.remove() }
+        let source = try Archive(url: fixture.input, accessMode: .read)
+        let library = try fixture.read(source, "Payload/Main.app/Frameworks/Helper.framework/Helper")
+        let zip = fixture.root.appendingPathComponent("Plugins.zip")
+        let archive = try Archive(url: zip, accessMode: .create)
+        let plist = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleIdentifier": "com.example.fixture.plugin", "CFBundlePackageType": "FMWK", "CFBundleExecutable": "Extra"
+        ], format: .binary, options: 0)
+        let assetData = Data("test resource".utf8)
+        for (path, data) in [("Plugins/Extra.framework/Info.plist", plist),
+                             ("Plugins/Extra.framework/Extra", library),
+                             ("Plugins/Colors.bundle/theme.txt", assetData)] {
+            try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count), compressionMethod: .deflate) { offset, count in
+                data.subdata(in: Int(offset)..<(Int(offset) + count))
+            }
+        }
+        var request = fixture.request(profiles: try fixture.profiles())
+        request.libraries = try PluginArchive.withAssets(at: zip) { files, package in
+            XCTAssertEqual(package, "Plugins.zip")
+            XCTAssertEqual(Set(files.map(\.lastPathComponent)), ["Extra.framework", "Colors.bundle"])
+            return try files.map { file in
+                let local = fixture.root.appendingPathComponent(file.lastPathComponent)
+                try FileManager.default.copyItem(at: file, to: local)
+                let asset = try PluginAsset(local)
+                let component = asset.kind == .framework ? "Payload/Main.app/PlugIns/Share.appex/Info.plist" : "Payload/Main.app/Info.plist"
+                return SigningLibrary(file: local, componentPath: component, sha256: asset.checksum, weak: false)
+            }
+        }
+        _ = try await SigningService.sign(request, progress: { _ in })
+        let signed = try Archive(url: fixture.output, accessMode: .read)
+        XCTAssertEqual(try fixture.read(signed, "Payload/Main.app/Colors.bundle/theme.txt"), assetData)
+        let framework = try fixture.read(signed, "Payload/Main.app/Frameworks/Extra.framework/Extra")
+        XCTAssertFalse(try RorkSigner.readEmbeddedCodeSignatures(in: framework).isEmpty)
+        let share = try fixture.read(signed, "Payload/Main.app/PlugIns/Share.appex/Share")
+        XCTAssertTrue(try RorkSigner.dylibLoadCommands(in: share).contains(
+            .init(path: "@loader_path/../../Frameworks/Extra.framework/Extra", weak: false)))
+        let main = try fixture.read(signed, "Payload/Main.app/Main")
+        XCTAssertFalse(try RorkSigner.dylibLoadCommands(in: main).contains { $0.path.contains("Extra.framework") })
+    }
+
+    func testDebPluginImportAcceptsGzipXZAndZstandard() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The same GNU tar containing one text resource, generated with standard tools.
+        let fixtures = [
+            "gz": "H4sIAAAAAAACA9PT98lMKkosqtR3y6woKS1K1UsqzUvJSdVPg3JLKkoYKAQGQGBmYgKmgQCdNjAwNkewQeKGJqbmxgwKBgx0AKXFJYlFCgoMIxQEZ6bnueQnZysU5JSm62bmKZSkFpcoFKUW55cWJadyMYyCUTAKRsEoGJ4AAOA8J/MACAAA",
+            "xz": "/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4Af/AHFdABcLxggxhaaq5MaMsCG7i07+8WIiFMCNuRy5O8ThGzjGeJ8PbPXNEMPeD2YaSsn/uvxlj2X3w1Ze59kaatrF3+kl2RL0L5yJMQeKbyGGfi0Hpzi/RR8XofxG9X+cE6QfIFW149SpCygqeINqYesN4LMgAAAAAAW0XmXNop9VAAGNAYAQAAAg72StscRn+wIAAAAABFla",
+            "zst": "KLUv/QRYlQMAAoYVG3Bp28BELiCy2Hus/nAuARAEjFigWVbxP/eCDAfIZJtpucgtGZkGlF4YuEiYAlMUcYh7cOs7XloDJfjdSv9/pQj/f9ywAuWSYI2c3OZGDaixxyJ6QCcJAOgO/I8OKA5AcoABtBrgWLkMcZIo2RwD0NxHlw=="
+        ]
+        func member(_ name: String, _ bytes: Data) -> Data {
+            let paddedName = name.padding(toLength: 16, withPad: " ", startingAt: 0)
+            let size = String(bytes.count).padding(toLength: 10, withPad: " ", startingAt: 0)
+            var data = Data((paddedName + String(repeating: " ", count: 32) + size + "\u{60}\n").utf8)
+            data.append(bytes)
+            if !bytes.count.isMultiple(of: 2) { data.append(0x0a) }
+            return data
+        }
+        for (kind, fixture) in fixtures.sorted(by: { $0.key < $1.key }) {
+            let contents = try XCTUnwrap(Data(base64Encoded: fixture))
+            var deb = Data("!<arch>\n".utf8)
+            deb.append(member("debian-binary", Data("2.0\n".utf8)))
+            deb.append(member("control.tar", Data("unneeded package metadata".utf8)))
+            deb.append(member("data.tar." + kind, contents))
+            let file = root.appendingPathComponent(kind + ".deb")
+            try deb.write(to: file)
+            try PluginArchive.withAssets(at: file) { files, package in
+                XCTAssertEqual(package, kind + ".deb")
+                let bundle = try XCTUnwrap(files.first)
+                XCTAssertEqual(bundle.lastPathComponent, "Fixture.bundle")
+                XCTAssertEqual(try String(contentsOf: bundle.appendingPathComponent("fixture.txt"), encoding: .utf8),
+                               "SignDock plug-in test resource\n")
+            }
+        }
+    }
+
+    func testPluginZipRejectsParentPathsBeforeImporting() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let zip = try Archive(url: file, accessMode: .create)
+        let content = Data("invalid member".utf8)
+        try zip.addEntry(with: "Folder/../Bad.dylib", type: .file, uncompressedSize: Int64(content.count)) { offset, count in
+            content.subdata(in: Int(offset)..<(Int(offset) + count))
+        }
+        XCTAssertThrowsError(try PluginArchive.withAssets(at: file) { _, _ in XCTFail("Invalid archive reached import.") })
+    }
+
     func testLibraryThatConsumesSignatureSpaceLeavesNoPartialIPA() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

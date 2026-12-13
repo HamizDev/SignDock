@@ -1,14 +1,16 @@
-"""Create a throwaway identity and metadata-only profile in an isolated CI simulator."""
+"""Create throwaway certificate and plug-in fixtures in an isolated CI simulator."""
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tempfile
 import uuid
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
-def prepare(simulator):
+def prepare(simulator, plugins_only=False):
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Use a disposable GitHub Actions simulator.")
     os.umask(0o077)
@@ -18,6 +20,20 @@ def prepare(simulator):
     data = subprocess.check_output(["xcrun", "simctl", "get_app_container", simulator, bundle, "data"], text=True).strip()
     documents = Path(data) / "Documents"
     documents.mkdir(exist_ok=True)
+    local_files = documents / "文件"
+    local_files.mkdir(exist_ok=True)
+    info = {
+        "CFBundleIdentifier": "com.example.signdock.pluginfixture",
+        "CFBundleDisplayName": "插件验收示例",
+        "CFBundleShortVersionString": "1.0",
+        "CFBundleVersion": "1",
+    }
+    with ZipFile(local_files / "Plugin-Fixture.ipa", "x", ZIP_DEFLATED) as fixture:
+        fixture.writestr("Payload/Fixture.app/Info.plist", plistlib.dumps(info))
+    with ZipFile(local_files / "Plugins.zip", "x", ZIP_DEFLATED) as fixture:
+        fixture.writestr("Fixture.bundle/style.txt", "SignDock UI test resource")
+    if plugins_only:
+        return
     with tempfile.TemporaryDirectory() as directory:
         def openssl(*args):
             return subprocess.check_output(["openssl", *args], cwd=directory, stderr=subprocess.DEVNULL)
@@ -52,4 +68,4 @@ def prepare(simulator):
 
 
 if __name__ == "__main__":
-    prepare(os.environ["SIGNDOCK_SIM_ID"])
+    prepare(os.environ["SIGNDOCK_SIM_ID"], plugins_only="--plugins-only" in sys.argv[1:])

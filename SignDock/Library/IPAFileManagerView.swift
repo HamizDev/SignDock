@@ -5,6 +5,7 @@ struct IPAFileManagerView: View {
     @ObservedObject var store: IPALibraryStore
     let onOpen: (URL) -> Void
     let onImportPackage: (URL) -> Void
+    let onImportPlugin: (URL) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var search = ""
     @State private var filter: LibraryItem.Kind?
@@ -42,7 +43,7 @@ struct IPAFileManagerView: View {
                 if busy { ProgressView { Text("Importing IPA…", tableName: "Library") } }
                 NavigationLink {
                     let tools = LocalFileTools()
-                    LocalFileBrowser(tools: tools, folder: tools.root, openPackage: onImportPackage)
+                    LocalFileBrowser(tools: tools, folder: tools.root, openPackage: onImportPackage, addPlugin: onImportPlugin)
                 } label: {
                     Label("文件工具", systemImage: "folder.badge.gearshape")
                 }

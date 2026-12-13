@@ -126,7 +126,7 @@ enum SigningService {
             try material.data.write(to: bundleURL.appendingPathComponent("embedded.mobileprovision"), options: .atomic)
         }
         let rootBundle = contents.appendingPathComponent(inputInfo.components[0].path).deletingLastPathComponent()
-        let addedLinks = try SigningLibraries.insert(request.libraries, executables: executablePaths)
+        let addedLinks = try SigningLibraries.insert(request.libraries, executables: executablePaths, componentIDs: Set(componentIDs))
         let codeCount = try countCodeFiles(under: rootBundle)
         progress(.init(fraction: 0.28, message: "按组件签名"))
         var signedCount = 0

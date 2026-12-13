@@ -6,7 +6,7 @@ SignDock calls RorkSign locally to produce Mach-O signatures. No private signing
 
 SignDock vendors the unmodified native RorkSign 0.6.6 source files at the commit below. Its local package manifest pins Apple Swift Crypto 4.5.2 and the previously verified native dependencies; it does not select RorkSign's Swift 6.3/WASI crypto fork. The CLI, Objective-C facade and browser/WASI products are not included. The native source hashes and manifest changes are documented in `Vendor/rork-sign/PROVENANCE.md`.
 
-The six remote dependencies listed below are pinned to the recorded sources, versions and commit revisions. The native package configuration retains Apple Swift Crypto 4.5.2. License and NOTICE texts were retrieved from the corresponding upstream version tags. Source provenance, imported-file hashes and native signing verification evidence are maintained separately in `Vendor/rork-sign/PROVENANCE.md`.
+The seven remote dependencies listed below are pinned to the recorded sources, versions and commit revisions. The native package configuration retains Apple Swift Crypto 4.5.2. License and NOTICE texts were retrieved from the corresponding upstream version tags. Source provenance, imported-file hashes and native signing verification evidence are maintained separately in `Vendor/rork-sign/PROVENANCE.md`.
 
 | Component | Pinned version | Revision | License / scope | Upstream |
 | --- | --- | --- | --- | --- |
@@ -17,6 +17,7 @@ The six remote dependencies listed below are pinned to the recorded sources, ver
 | Swift Log | 1.15.1 | `9c6fb14227f55d8f711ce3847dc2f419fb0ecacb` | Apache-2.0; signing diagnostics | https://github.com/apple/swift-log |
 | Swift System | 1.8.1 | `869129b7bf4ecc57b97d0193ad29690ca2134750` | Apache-2.0 with Swift Runtime Library Exception | https://github.com/apple/swift-system |
 | Swift Zip Archive | 0.8.1-rork.4 | `8e1b462cee9875e8a4ef991df1a43ba884cc70bb` | Apache-2.0; RorkSign archive dependency | https://github.com/rorkai/swift-zip-archive |
+| Zstandard | 1.5.7 | `f8745da6ff1ad1e7bab384bd1f9d742439278e99` | BSD-3-Clause; DEB payload decompression | https://github.com/facebook/zstd |
 
 ## Bundled components
 
@@ -1735,4 +1736,39 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Zstandard 1.5.7 — BSD License
+
+```text
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```

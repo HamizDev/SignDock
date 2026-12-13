@@ -7,6 +7,7 @@ struct LocalFileBrowser: View {
     let tools: LocalFileTools
     let folder: URL
     let openPackage: (URL) -> Void
+    let addPlugin: (URL) -> Void
     @State private var files: [LocalFileItem] = []
     @State private var search = ""
     @State private var error = ""
@@ -37,7 +38,7 @@ struct LocalFileBrowser: View {
                 Group {
                     if item.directory {
                         NavigationLink {
-                            LocalFileBrowser(tools: tools, folder: item.url, openPackage: openPackage)
+                            LocalFileBrowser(tools: tools, folder: item.url, openPackage: openPackage, addPlugin: addPlugin)
                         } label: {
                             Label(item.name, systemImage: icon).fixedSize(horizontal: false, vertical: true)
                         }
@@ -112,6 +113,9 @@ struct LocalFileBrowser: View {
         let ext = file.url.pathExtension.lowercased()
         if ["ipa", "tipa", "app"].contains(ext) {
             Button("导入工作区", systemImage: "square.and.pencil") { openPackage(file.url) }
+        }
+        if PluginKind(file.url) != nil || (!file.directory && ["zip", "deb"].contains(ext)) {
+            Button("添加插件到当前项目", systemImage: "puzzlepiece") { addPlugin(file.url) }
         }
         if !file.directory { ShareLink(item: file.url) }
         Button("重命名", systemImage: "pencil") { name = file.name; renaming = file }
