@@ -1,5 +1,21 @@
 # SignDock 0.0.1 验证记录
 
+## Build 9 自动配签
+
+- [构建源码 a10b617](https://github.com/HamizDev/SignDock/commit/a10b617cde107275f1b7aaad8426c2ad327d36c6)。导入 IPA 时提取每个组件的 Bundle ID、XML/DER 权限和可读错误。描述文件匹配检查签发内容、证书、权限值、团队、有效期、设备及相关组件。
+- 普通组件优先复用合格的通配符描述文件。没有适用描述文件时，预览明确或通配符 App ID、将启用的能力及设备。确认后通过 Apple API 申请、下载并校验开发或 Ad Hoc 描述文件，再使用现有 P12 签名。
+- 仓库只自动提交 Apple API 支持且当前已映射的能力。App Groups、iCloud、Apple 登录和其他需额外配置的权限可以由已签发且匹配的描述文件授权。发现不匹配时显示原始权限键。变更已有 App ID 的能力后，Apple 可能使旧描述文件失效，需要重新生成。
+- [本轮构建与测试](https://github.com/HamizDev/SignDock/actions/runs/49077594626)使用 Xcode 27.2。19 项核心签名集成、53 项 iOS 应用测试和 6 项安装服务测试通过。测试覆盖原始权限读取、通配符优先、手动覆盖、按权限值拒绝、无写入的预览、Apple API 请求格式、临时证书和动态库签名。签名空间不足时不发布半成品。
+- [未签名 IPA](https://github.com/HamizDev/SignDock/actions/runs/49077594626/artifacts/16661634000)共 10,016,031 字节。已解包核对两个 Bundle ID、arm64、iOS 17.0 最低版本、iOS 27.2 SDK、三个 App Intent、三项快捷指令、三套替代图标和新增功能入口。SHA-256 为 `97509cb4993791c06cf089ee10ad55ec277af09efd425f3d65eb1bce1a11cb7f`。主应用与扩展均为 0.0.1 (9)。
+
+Apple 请求使用模拟响应作回归，证书签名流程使用临时合成材料。真实团队角色、设备登记和远程能力签发还需在用户的开发者团队验证。
+
+- [浅色](https://github.com/HamizDev/SignDock/actions/runs/49077594626/artifacts/16661533693)与[深色](https://github.com/HamizDev/SignDock/actions/runs/49077594626/artifacts/16661368970)各通过两项界面测试，包含签名身份与描述文件导入、能力页和开发者管理入口。已检查原始截图。
+- [iPad](https://github.com/HamizDev/SignDock/actions/runs/49077594626/artifacts/16661798250)导航通过。已检查自适应证书页与工作区布局。
+- [辅助功能](https://github.com/HamizDev/SignDock/actions/runs/49077594626/artifacts/16661942213)已记录最大字号和增强对比度截图。系统“显示与文字大小”的定位步骤仍失败，降低透明度未完成切换验证。
+
+本轮共 **83 项通过、1 项失败**。
+
 ## Build 6 证书导入和签名能力
 
 - 针对系统选择器中 P12 和描述文件置灰的反馈，使用独立的文件选择器并允许具体类型和通用项目。选择后再按扩展名判断类型并校验内容。缺少文件大小时按实际读取量执行上限检查。文件夹模式只列出当前目录的候选文件，点击某份文件后才读取内容。
