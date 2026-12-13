@@ -188,8 +188,10 @@ private struct LocalFileInspector: View {
     @State private var text: String?
     @State private var plist = false
     @State private var hex = ""
+    @State private var editableHex: String?
     @State private var dependencies: [String] = []
     @State private var editing = false
+    @State private var editingHex = false
     @State private var error = ""
 
     var body: some View {
@@ -220,6 +222,9 @@ private struct LocalFileInspector: View {
                         Text(hex).font(.caption.monospaced()).textSelection(.enabled)
                             .fixedSize(horizontal: true, vertical: false)
                     }
+                    if editableHex != nil {
+                        Button("编辑字节", systemImage: "number") { editingHex = true }
+                    }
                 }
             }
             if !error.isEmpty { Section { Text(error).font(.footnote) } }
@@ -231,6 +236,11 @@ private struct LocalFileInspector: View {
         .sheet(isPresented: $editing, onDismiss: { Task { await read() } }) {
             if let text {
                 LocalTextEditor(tools: tools, item: item, content: text, plist: plist)
+            }
+        }
+        .sheet(isPresented: $editingHex, onDismiss: { Task { await read() } }) {
+            if let editableHex {
+                LocalHexEditor(tools: tools, item: item, content: editableHex)
             }
         }
     }
@@ -253,19 +263,56 @@ private struct LocalFileInspector: View {
                     let codes = bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
                     return String(format: "%08X  ", offset) + codes.padding(toLength: 47, withPad: " ", startingAt: 0) + "  " + ascii
                 }
+                let editable = !machO && size <= 4096 ? prefix.map { String(format: "%02X", $0) }.joined(separator: " ") : nil
                 if machO, let entire, let entries = try? RorkSigner.dylibLoadCommands(in: entire) {
-                    return (rows.joined(separator: "\n"), nil as String?, false, entries.map { $0.path + ($0.weak ? "  (weak)" : "") })
+                    return (rows.joined(separator: "\n"), nil as String?, false, entries.map { $0.path + ($0.weak ? "  (weak)" : "") }, editable)
                 }
                 if url.pathExtension.lowercased() == "plist", let entire,
                    let value = try? PropertyListSerialization.propertyList(from: entire, options: [], format: nil),
                    let xml = try? PropertyListSerialization.data(fromPropertyList: value, format: .xml, options: 0) {
-                    return (rows.joined(separator: "\n"), String(decoding: xml, as: UTF8.self), true, [String]())
+                    return (rows.joined(separator: "\n"), String(decoding: xml, as: UTF8.self), true, [String](), editable)
                 }
                 let utf8 = entire.flatMap { $0.contains(0) ? nil : String(data: $0, encoding: .utf8) }
-                return (rows.joined(separator: "\n"), utf8, false, [String]())
+                return (rows.joined(separator: "\n"), utf8, false, [String](), editable)
             }.value
-            if !Task.isCancelled { (hex, text, plist, dependencies) = data }
+            if !Task.isCancelled { (hex, text, plist, dependencies, editableHex) = data }
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct LocalHexEditor: View {
+    let tools: LocalFileTools
+    let item: LocalFileItem
+    @State var content: String
+    @State private var error = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $content)
+                        .font(.body.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.characters)
+                        .frame(minHeight: 280)
+                } footer: { Text("每个字节输入两位十六进制，可以用空格分隔。") }
+                if !error.isEmpty { Text(error).font(.footnote) }
+            }
+            .navigationTitle("编辑字节")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        do {
+                            let bytes = try LocalFileTools.hexBytes(content)
+                            try bytes.write(to: tools.checked(item.url), options: .atomic)
+                            dismiss()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }
+            }
+        }
+        .dockSheetPresentation()
     }
 }
 

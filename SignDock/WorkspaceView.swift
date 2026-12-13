@@ -22,7 +22,7 @@ struct WorkspaceView: View {
             Section {
                 HStack(spacing: 14) {
                     Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 34)).foregroundStyle(.indigo)
+                        .font(.system(size: 34)).foregroundStyle(.tint)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("SignDock").font(.title2.bold())
@@ -56,6 +56,14 @@ struct WorkspaceView: View {
                 metadata(info).disabled(workspace.busy || workspace.isAutomating)
                 signingIdentity.disabled(workspace.busy || workspace.isAutomating)
                 componentProfiles.disabled(workspace.busy || workspace.isAutomating)
+                Section {
+                    NavigationLink {
+                        ProjectLibrariesView(workspace: workspace)
+                    } label: {
+                        Label("动态库 (\(workspace.libraries.filter(\.enabled).count))", systemImage: "puzzlepiece")
+                    }
+                    .disabled(workspace.busy || workspace.isAutomating || workspace.projects.currentID == nil)
+                }
                 Section("处理") {
                     if workspace.busy && !workspace.downloading {
                         ProgressView(value: workspace.progress) { Text(workspace.phase.isEmpty ? "正在处理…" : workspace.phase) }
@@ -85,6 +93,10 @@ struct WorkspaceView: View {
                         }
                         Text("所有操作都生成新文件。只编辑的 IPA 需要签名后才能安装。")
                             .font(.caption).foregroundStyle(.secondary)
+                        if workspace.libraries.contains(where: \.enabled) {
+                            Text("动态库会随签名结果保存。仅保存编辑时输出名称、标识、版本和图标。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
             } else {
@@ -138,6 +150,7 @@ struct WorkspaceView: View {
         .onChange(of: workspace.componentOverrides) { invalidate() }
         .onChange(of: workspace.profileOverrides) { invalidate() }
         .onChange(of: workspace.icon) { invalidate() }
+        .onChange(of: workspace.libraries) { invalidate() }
         .onChange(of: certificates.selectedIdentityID) { invalidate() }
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.importTypes) { result in
             let target = updatingProject?.id

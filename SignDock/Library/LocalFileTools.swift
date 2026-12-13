@@ -182,4 +182,20 @@ struct LocalFileTools: Sendable {
         }
         return normalized
     }
+
+    static func hexBytes(_ value: String) throws -> Data {
+        let bytes = Array(value.utf8.filter { ![9, 10, 13, 32].contains($0) })
+        guard bytes.count % 2 == 0, bytes.count <= 8192 else {
+            throw DockError.invalid("请输入偶数个十六进制字符，总大小不超过 4 KB。")
+        }
+        var data = Data()
+        for offset in stride(from: 0, to: bytes.count, by: 2) {
+            let hex = String(decoding: bytes[offset...offset + 1], as: UTF8.self)
+            guard let byte = UInt8(hex, radix: 16), hex.allSatisfy(\.isHexDigit) else {
+                throw DockError.invalid("请输入 0–9 和 A–F。")
+            }
+            data.append(byte)
+        }
+        return data
+    }
 }

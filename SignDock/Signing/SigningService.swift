@@ -10,6 +10,7 @@ struct LocalSigningRequest: Sendable {
     /// entries intentionally use the same wildcard profile.
     let profiles: [String: Data]
     let deviceUDID: String?
+    var libraries: [SigningLibrary] = []
 }
 
 struct SigningProgress: Sendable {
@@ -90,6 +91,7 @@ enum SigningService {
 
         var entitlements: [String: String] = [:]
         var bundleExecutables: [URL: URL] = [:]
+        var executablePaths: [String: URL] = [:]
         for component in inputInfo.components {
             let infoURL = contents.appendingPathComponent(component.path)
             let bundleURL = infoURL.deletingLastPathComponent()
@@ -116,6 +118,7 @@ enum SigningService {
             let xml = try PropertyListSerialization.data(fromPropertyList: prepared, format: .xml, options: 0)
             entitlements[component.bundle] = String(decoding: xml, as: UTF8.self)
             bundleExecutables[executable] = bundleURL
+            executablePaths[component.path] = executable
             // Keep the verified CMS bytes unchanged. The engine's generic profile
             // helper assumes App ID Prefix == Team ID, which is not true for some
             // legitimate older accounts. SignDock has already checked the real
@@ -123,6 +126,7 @@ enum SigningService {
             try material.data.write(to: bundleURL.appendingPathComponent("embedded.mobileprovision"), options: .atomic)
         }
         let rootBundle = contents.appendingPathComponent(inputInfo.components[0].path).deletingLastPathComponent()
+        let addedLinks = try SigningLibraries.insert(request.libraries, executables: executablePaths)
         let codeCount = try countCodeFiles(under: rootBundle)
         progress(.init(fraction: 0.28, message: "按组件签名"))
         var signedCount = 0
@@ -174,6 +178,10 @@ enum SigningService {
                   let expected = try PropertyListSerialization.propertyList(from: Data(expectedXML.utf8), options: [], format: nil) as? [String: Any],
                   NSDictionary(dictionary: try SigningEntitlements.read(from: codeData(at: executable))).isEqual(to: expected) else {
                 throw DockError.invalid("\(component.bundle) 的签名权限与签名前的授权计划不同。")
+            }
+            if let links = addedLinks[component.path] {
+                let actual = try RorkSigner.dylibLoadCommands(in: codeData(at: executable))
+                guard links.allSatisfy({ actual.contains($0) }) else { throw DockError.invalid("动态库链接校验失败。") }
             }
         }
         let stage = workspace.appendingPathComponent("Signed.ipa")

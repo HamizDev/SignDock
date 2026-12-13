@@ -13,7 +13,11 @@ enum MachOSigningVerification {
         try inspectEncryption(data, nested: false)
     }
 
-    private static func inspectEncryption(_ data: Data, nested: Bool) throws {
+    static func requireDynamicLibrary(_ data: Data) throws {
+        try inspectEncryption(data, nested: false, dynamicLibrary: true)
+    }
+
+    private static func inspectEncryption(_ data: Data, nested: Bool, dynamicLibrary: Bool = false) throws {
         guard data.count >= 4 else { throw invalid() }
         let bigMagic = word(data, 0, little: false)
         if bigMagic == 0xcafebabe || bigMagic == 0xcafebabf {
@@ -32,7 +36,7 @@ enum MachOSigningVerification {
                 let range = Int(offset)..<Int(offset + size)
                 guard !ranges.contains(where: { $0.overlaps(range) }) else { throw invalid() }
                 ranges.append(range)
-                try inspectEncryption(data.subdata(in: range), nested: true)
+                try inspectEncryption(data.subdata(in: range), nested: true, dynamicLibrary: dynamicLibrary)
             }
             return
         }
@@ -40,6 +44,9 @@ enum MachOSigningVerification {
         guard magic == 0xfeedface || magic == 0xfeedfacf else { throw invalid() }
         let header = magic == 0xfeedfacf ? 32 : 28
         guard data.count >= header else { throw invalid() }
+        if dynamicLibrary, word(data, 12, little: true) != 6 {
+            throw DockError.invalid("文件不是 Mach-O 动态库。")
+        }
         let count = Int(word(data, 16, little: true))
         let commandBytes = Int(word(data, 20, little: true))
         guard commandBytes <= data.count - header, count <= commandBytes / 8 else { throw invalid() }

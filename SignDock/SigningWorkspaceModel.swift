@@ -15,6 +15,7 @@ final class SigningWorkspaceModel: ObservableObject {
     @Published var profileOverrides: [String: String] = [:] { didSet { draftChanged() } }
     @Published var deviceUDID = "" { didSet { draftChanged() } }
     @Published var icon: Data? { didSet { draftChanged() } }
+    @Published var libraries: [ProjectLibrary] = [] { didSet { draftChanged() } }
     @Published private(set) var projects = WorkspaceProjects()
     @Published private(set) var transferProgress: TransferProgress?
     @Published private(set) var downloading = false
@@ -70,6 +71,7 @@ final class SigningWorkspaceModel: ObservableObject {
         draft.profileOverrides = profileOverrides
         draft.deviceUDID = deviceUDID
         draft.icon = icon
+        draft.libraries = libraries.isEmpty ? nil : libraries
         return draft
     }
 
@@ -82,6 +84,7 @@ final class SigningWorkspaceModel: ObservableObject {
         profileOverrides = draft.profileOverrides
         deviceUDID = draft.deviceUDID
         icon = draft.icon
+        libraries = draft.libraries ?? []
     }
 
     private func draftChanged() {
@@ -132,13 +135,17 @@ final class SigningWorkspaceModel: ObservableObject {
 
     func resetDraft() {
         guard !busy, let info else { return }
+        let previousLibraries = libraries
         setDraft(WorkspaceDraft(info))
         clearResult()
         flushDraft()
+        if projectsError == nil { for item in previousLibraries { item.removeCopy() } }
     }
 
     func removeProject(_ project: WorkspaceProject) {
         guard !busy else { return }
+        flushDraft()
+        let removedLibraries = projects.entries.first { $0.id == project.id }?.draft.libraries ?? []
         var next = projects
         next.entries.removeAll { $0.id == project.id }
         if next.currentID == project.id {
@@ -149,6 +156,33 @@ final class SigningWorkspaceModel: ObservableObject {
             clearResult()
         }
         save(next)
+        if projectsError == nil { for item in removedLibraries { item.removeCopy() } }
+    }
+
+    func importLibrary(_ url: URL) async {
+        guard !busy, let info, projects.currentID != nil else { return }
+        guard libraries.count < 32 else { message = "此项目最多可导入 32 个动态库。"; return }
+        busy = true
+        phase = "正在验证动态库"
+        defer { busy = false; phase = "" }
+        do {
+            let library = try await Task.detached(priority: .userInitiated) { try ProjectLibrary.copy(url, component: info.bundle) }.value
+            if libraries.contains(where: { $0.sha256 == library.sha256 && $0.fileName == library.fileName }) {
+                library.removeCopy()
+                throw DockError.invalid("此动态库已添加。")
+            }
+            libraries.append(library)
+            clearResult()
+            flushDraft()
+        } catch { message = error.localizedDescription }
+    }
+
+    func removeLibrary(_ library: ProjectLibrary) {
+        guard !busy else { return }
+        libraries.removeAll { $0.id == library.id }
+        clearResult()
+        flushDraft()
+        if projectsError == nil { library.removeCopy() }
     }
 
     func downloadIPA(_ url: URL, library: IPALibraryStore, updateProject: UUID? = nil) async {
@@ -276,6 +310,12 @@ final class SigningWorkspaceModel: ObservableObject {
                                                    overrides: profileOverrides, deviceUDID: udid.isEmpty ? nil : udid)
         let editedName = name, editedBundle = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
         let editedVersion = version, editedBuild = build, editedIcon = icon
+        let selectedLibraries = try libraries.filter(\.enabled).map { library in
+            guard let component = info?.components.first(where: { $0.bundle == library.componentBundle }) else {
+                throw DockError.invalid("\(library.fileName) 的目标组件已变化，请在动态库列表重新选择。")
+            }
+            return SigningLibrary(file: library.file, componentPath: component.path, sha256: library.sha256, weak: library.weak)
+        }
         let mapping = Dictionary(uniqueKeysWithValues: targets.dropFirst().map { ($0.path, $0.bundle) })
         let jobID = UUID()
         let progressGate = SigningProgressGate()
@@ -302,7 +342,8 @@ final class SigningWorkspaceModel: ObservableObject {
             _ = try await withTaskCancellationHandler(operation: { try await editor.value }, onCancel: { editor.cancel() })
             try Task.checkCancellation()
             let request = LocalSigningRequest(inputURL: prepared, outputURL: output, identity: identity,
-                                              profiles: profiles, deviceUDID: udid.isEmpty ? nil : udid)
+                                              profiles: profiles, deviceUDID: udid.isEmpty ? nil : udid,
+                                              libraries: selectedLibraries)
             let signed = try await SigningService.sign(request, progress: { [weak self] update in
                 guard progressGate.accept(update.fraction) else { return }
                 Task { @MainActor in

@@ -25,6 +25,7 @@ struct DockView: View {
     @State private var exporting = false
     @State private var document: ProfileDocument?
     @AppStorage("liveSigningProgress") private var liveActivities = true
+    @AppStorage("appearance.accent") private var accent = DockAccent.indigo
 
     init(state: SignDockState) {
         self.state = state
@@ -34,7 +35,7 @@ struct DockView: View {
 
     var body: some View {
         navigation
-        .tint(.indigo)
+        .tint(accent.color)
         .sheet(isPresented: $state.showProvisioning) {
             NavigationStack {
                 provisioning
@@ -328,6 +329,9 @@ struct DockView: View {
                 Toggle("锁屏与灵动岛签名进度", isOn: $liveActivities)
                 Text("快捷指令中搜索 SignDock：支持打开工作区、导入 IPA、使用默认身份签名并返回 IPA 文件。签名会打开 App；iOS 可能限制后台执行时间。")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
+                NavigationLink { DockAppearanceView() } label: { Label("外观", systemImage: "paintpalette") }
             }
             Section("关于") {
                 LabeledContent("版本", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—") + ")")

@@ -9,6 +9,27 @@ import ZIPFoundation
 /// process. They are not Apple credentials, never touch Keychain, and cannot
 /// authorize installation on an iPhone. Tests prove local signing integrity.
 final class SigningServiceTests: XCTestCase {
+    func testUserLibraryLinksToSelectedComponentAndGetsItsOwnSignature() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let input = try Archive(url: fixture.input, accessMode: .read)
+        let helper = try fixture.read(input, "Payload/Main.app/Frameworks/Helper.framework/Helper")
+        let library = fixture.root.appendingPathComponent("Library.dylib")
+        try helper.write(to: library)
+        var request = fixture.request(profiles: try fixture.profiles())
+        request.libraries = [SigningLibrary(file: library, componentPath: "Payload/Main.app/PlugIns/Share.appex/Info.plist",
+            sha256: helper.fingerprint, weak: true)]
+        _ = try await SigningService.sign(request, progress: { _ in })
+        let output = try Archive(url: fixture.output, accessMode: .read)
+        let extensionPath = "Payload/Main.app/PlugIns/Share.appex/"
+        let dylib = try fixture.read(output, extensionPath + "SignDockLibraries/Library.dylib")
+        try MachOSigningVerification.verify(dylib, bundleURL: nil, expectedCertificate: fixture.material.certificate)
+        let extensionImage = try fixture.read(output, extensionPath + "Share")
+        XCTAssertTrue(try RorkSigner.dylibLoadCommands(in: extensionImage).contains(
+            .init(path: "@loader_path/SignDockLibraries/Library.dylib", weak: true)))
+        let root = try fixture.read(output, "Payload/Main.app/Main")
+        XCTAssertFalse(try RorkSigner.dylibLoadCommands(in: root).contains { $0.path.contains("SignDockLibraries") })
+    }
     func testDevelopmentCertificateRequestCanBeRecoveredAndUsedToSign() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

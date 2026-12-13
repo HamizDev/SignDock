@@ -78,6 +78,13 @@ final class ProjectAndFileToolsTests: XCTestCase {
         XCTAssertThrowsError(try tools.duplicate(parent, into: dir, move: true))
     }
 
+    func testHexEditingPreservesBytesAndRejectsInvalidInput() throws {
+        XCTAssertEqual(try LocalFileTools.hexBytes("FE ed\n00 1a"), Data([254, 237, 0, 26]))
+        for value in ["9", "g1", "+1", String(repeating: "00", count: 4097)] {
+            XCTAssertThrowsError(try LocalFileTools.hexBytes(value))
+        }
+    }
+
     func testDeviceRegistrationNormalizesAndMatchesTheSameUDID() throws {
         let registration = try DeviceRegistration(name: "Test device", udid: " 00000000-0123456789abcdef\n")
         XCTAssertEqual(registration.udid, "00000000-0123456789ABCDEF")

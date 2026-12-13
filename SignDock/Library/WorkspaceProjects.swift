@@ -9,6 +9,7 @@ struct WorkspaceDraft: Codable, Equatable, Sendable {
     var profileOverrides: [String: String] = [:]
     var deviceUDID: String = ""
     var icon: Data?
+    var libraries: [ProjectLibrary]?
 
     init(_ info: IPAInfo) {
         name = info.name
