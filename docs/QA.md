@@ -1,5 +1,15 @@
 # SignDock 0.0.1 验证记录
 
+## Build 10 插件包导入和签名
+
+- [构建源码 feeb30c](https://github.com/HamizDev/SignDock/commit/feeb30c4432d2fd0f8eb2f6266870137457ce660)。从当前项目的插件页或文件工具导入动态库、Framework、资源 Bundle、ZIP 和 DEB。插件保存在各自项目中，支持启停、选择 App 或扩展，以及对可执行代码选择弱链接。
+- [本轮构建与测试](https://github.com/HamizDev/SignDock/actions/runs/49089310036)的 22 项签名集成测试和 6 项安装服务测试通过。新增测试验证 gzip、XZ 和 Zstandard 的 DEB 数据载荷、拒绝无效归档路径，以及从 ZIP 导入 Framework 和资源并完成签名与封印校验。Framework 链接仅写入选定的扩展。原来的单动态库签名测试仍通过。
+- 54 项 iOS 应用测试通过，包含 Build 9 的动态库项目记录向后兼容。
+- 已实测从文件工具导入 ZIP，并检查插件、来源和目标组件的截图。覆盖 iPhone 18 Pro [浅色](https://github.com/HamizDev/SignDock/actions/runs/49089310036/artifacts/16666612079)、[深色](https://github.com/HamizDev/SignDock/actions/runs/49089310036/artifacts/16667390005)及 [iPad](https://github.com/HamizDev/SignDock/actions/runs/49089310036/artifacts/16667496237)。首轮开关用例在整行中央产生点击，失败前的事件坐标与截图已核对。单独的复测提交将点击移到右侧开关。
+- [深色复测](https://github.com/HamizDev/SignDock/actions/runs/49091966672/artifacts/16668340735)三项界面用例通过。实测导入 ZIP 后点按开关，读回关闭状态，已核对关闭后的截图。复测提交只修改 XCTest 点击位置。
+- 首轮辅助功能场景在执行期间被取消。降低透明度以及实际 iPhone 安装后的插件加载仍待验证。
+- [未签名 IPA](https://github.com/HamizDev/SignDock/actions/runs/49089310036/artifacts/16665268908)共 10,256,033 字节。已解包核对主应用和扩展的 Bundle ID、0.0.1 (10)、arm64、最低 iOS 17.0 和 iOS 27.2 SDK。SHA-256 为 `e6939895319601c3fec0c1a27c72394f58e76a5eb40e48717c64e512fe60b3be`。
+
 ## Build 9 自动配签
 
 - [构建源码 a10b617](https://github.com/HamizDev/SignDock/commit/a10b617cde107275f1b7aaad8426c2ad327d36c6)。导入 IPA 时提取每个组件的 Bundle ID、XML/DER 权限和可读错误。描述文件匹配检查签发内容、证书、权限值、团队、有效期、设备及相关组件。
