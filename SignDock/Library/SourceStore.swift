@@ -32,6 +32,7 @@ final class SourceStore: ObservableObject {
                 for source in decoded {
                     _ = try SourceURLPolicy.validate(source.url)
                     for release in source.apps.flatMap(\.releases) { _ = try SourceURLPolicy.validate(release.downloadURL) }
+                    for release in source.gitHubAssets ?? [] { _ = try SourceURLPolicy.validate(release.url) }
                 }
                 sources = decoded
             }
@@ -87,19 +88,32 @@ final class SourceStore: ObservableObject {
     @discardableResult
     func download(_ release: SourceRelease, app: SourceApplication, source: SourceRecord,
                   library: IPALibraryStore) async throws -> LibraryItem {
-        guard downloadingName == nil else {
-            throw DockError.invalid(String(localized: "Another download is already running.", table: "Library"))
-        }
         guard let current = sources.first(where: { $0.id == source.id }),
               current.apps.contains(where: { $0.id == app.id && $0.releases.contains(release) }) else {
             throw DockError.invalid(String(localized: "This release is no longer in the saved source. Refresh the source.", table: "Library"))
         }
-        downloadingName = app.name
+        return try await downloadIPA(at: release.downloadURL, name: app.name, source: source, size: release.size, hash: release.sha256,
+                                     library: library, bundle: app.bundleIdentifier, version: release.version, build: release.buildVersion)
+    }
+
+    func downloadGitHubAsset(_ asset: GitHubReleaseAsset, source: SourceRecord, library: IPALibraryStore) async throws -> LibraryItem {
+        guard sources.first(where: { $0.id == source.id })?.gitHubAssets?.contains(asset) == true else {
+            throw DockError.invalid("发布附件已变化，请刷新软件源。")
+        }
+        return try await downloadIPA(at: asset.url, name: asset.fileName, source: source, size: asset.size, hash: asset.sha256, library: library)
+    }
+
+    private func downloadIPA(at url: URL, name: String, source: SourceRecord, size: Int64?, hash: String?,
+                             library: IPALibraryStore, bundle: String? = nil, version: String? = nil, build: String? = nil) async throws -> LibraryItem {
+        guard downloadingName == nil else {
+            throw DockError.invalid(String(localized: "Another download is already running.", table: "Library"))
+        }
+        downloadingName = name
         let id = UUID()
         downloadID = id
         cancelledDownload = false
-        downloadProgress = .init(received: 0, expected: release.size)
-        let operation = BoundedDownload(limit: release.size ?? LibraryPolicy.maximumIPABytes) { [weak self] progress in
+        downloadProgress = .init(received: 0, expected: size)
+        let operation = BoundedDownload(limit: size ?? LibraryPolicy.maximumIPABytes) { [weak self] progress in
             Task { @MainActor in
                 guard let self, self.downloadID == id else { return }
                 self.downloadProgress = progress
@@ -113,20 +127,19 @@ final class SourceStore: ObservableObject {
             downloadingName = nil
             downloadProgress = nil
         }
-        let local = try await operation.fetch(release.downloadURL)
+        let local = try await operation.fetch(url)
         defer { try? FileManager.default.removeItem(at: local) }
         try Task.checkCancellation()
         guard !cancelledDownload else { throw CancellationError() }
-        let size = Int64(try local.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-        guard release.size.map({ $0 == size }) ?? true else {
+        let actualSize = Int64(try local.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        guard size.map({ $0 == actualSize }) ?? true else {
             throw DockError.invalid(String(localized: "The downloaded size does not match the source.", table: "Library"))
         }
         // IPA inspection, SHA-256 verification and persistence run off the main
         // thread in the library. The original file is never launched.
         let verify = Task { @MainActor in
-            try await library.importIPA(at: local, sourceURL: source.url, expectedSHA256: release.sha256,
-                                        expectedBundleID: app.bundleIdentifier, expectedVersion: release.version,
-                                        expectedBuild: release.buildVersion)
+            try await library.importIPA(at: local, sourceURL: source.url, expectedSHA256: hash,
+                                        expectedBundleID: bundle, expectedVersion: version, expectedBuild: build)
         }
         verificationTask = verify
         return try await withTaskCancellationHandler { try await verify.value } onCancel: { verify.cancel() }
@@ -139,14 +152,16 @@ final class SourceStore: ObservableObject {
     }
 
     private func fetchSource(url: URL, id: UUID) async throws -> SourceRecord {
+        let github = GitHubReleaseCatalog(url)
         let transfer = BoundedDownload(limit: SourceCatalog.maximumBytes, resourceTimeout: 90)
-        let downloaded = try await transfer.fetch(url)
+        let downloaded = try await transfer.fetch(github?.endpoint ?? url)
         let base = transfer.responseURL ?? url
         defer { try? FileManager.default.removeItem(at: downloaded) }
         try Task.checkCancellation()
         let worker = Task.detached(priority: .userInitiated) {
             let bytes = try Data(contentsOf: downloaded)
             try Task.checkCancellation()
+            if let github { return try github.parse(bytes, source: url, id: id) }
             return try SourceCatalog.parse(bytes, url: url, id: id, downloadBaseURL: base)
         }
         return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }

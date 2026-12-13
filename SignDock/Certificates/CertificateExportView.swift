@@ -9,7 +9,8 @@ struct CertificateExportView: View {
     @State private var repeated = ""
     @State private var exporting = false
     @State private var busy = false
-    @State private var document: EncryptedP12?
+    @State private var document: CertificateBackupDocument?
+    @State private var includeProfiles = false
     @State private var error = ""
 
     var body: some View {
@@ -17,6 +18,7 @@ struct CertificateExportView: View {
             Section {
                 SecureField("导出密码", text: $password).autocorrectionDisabled().textInputAutocapitalization(.never)
                 SecureField("确认导出密码", text: $repeated).autocorrectionDisabled().textInputAutocapitalization(.never)
+                Toggle("将 P12 和匹配描述文件导出为 ZIP", isOn: $includeProfiles)
             } footer: { Text("此密码将用于解锁导出的 P12。请在安全的位置保存文件和密码。") }
             Section {
                 Button("选择保存位置", systemImage: "square.and.arrow.up") { prepare() }
@@ -28,8 +30,8 @@ struct CertificateExportView: View {
         }
         .navigationTitle("导出加密 P12")
         .navigationBarTitleDisplayMode(.inline)
-        .fileExporter(isPresented: $exporting, document: document, contentType: .pkcs12,
-                      defaultFilename: "SignDock-Identity.p12") { result in
+        .fileExporter(isPresented: $exporting, document: document, contentType: document?.type ?? .pkcs12,
+                      defaultFilename: document?.type == .zip ? "SignDock-Certificate.zip" : "SignDock-Identity.p12") { result in
             if case .failure(let failure) = result { error = failure.localizedDescription }
             document = nil
         }
@@ -38,18 +40,23 @@ struct CertificateExportView: View {
 
     private func prepare() {
         let selected = password
+        let zip = includeProfiles
         busy = true
         error = ""
         Task {
             defer { busy = false }
             do {
                 let stored = try store.storedCredential(identityID: identityID)
+                let certificate = store.identities.first { $0.id == identityID }
+                let profiles = store.profiles
                 let bytes = try await Task.detached(priority: .userInitiated) {
                     let identity = try SigningIdentity(pkcs12Data: stored.pkcs12, password: stored.password)
                     guard identity.certificateDER == stored.certificate else { throw CertificateStoreError.invalidIdentity }
-                    return try identity.pkcs12Representation(password: selected)
+                    let p12 = try identity.pkcs12Representation(password: selected)
+                    guard zip else { return p12 }
+                    return try CertificateBundle.backup(p12: p12, profiles: certificate?.linkedProfiles(in: profiles) ?? [])
                 }.value
-                document = EncryptedP12(bytes: bytes)
+                document = CertificateBackupDocument(bytes: bytes, type: zip ? .zip : .pkcs12)
                 password = ""; repeated = ""
                 exporting = true
             } catch { self.error = error.localizedDescription }
@@ -57,13 +64,15 @@ struct CertificateExportView: View {
     }
 }
 
-private struct EncryptedP12: FileDocument {
-    static let readableContentTypes: [UTType] = [.pkcs12]
+private struct CertificateBackupDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.pkcs12, .zip]
     let bytes: Data
-    init(bytes: Data) { self.bytes = bytes }
+    let type: UTType
+    init(bytes: Data, type: UTType) { self.bytes = bytes; self.type = type }
     init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
         bytes = data
+        type = configuration.contentType
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: bytes) }

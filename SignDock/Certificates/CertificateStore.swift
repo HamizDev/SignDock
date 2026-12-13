@@ -156,7 +156,7 @@ final class CertificateStore: ObservableObject {
     }
 
     @discardableResult
-    func importIdentity(p12: Data, password: String, name: String = "", retain: Bool) throws -> String {
+    func importIdentity(p12: Data, password: String, name: String = "", retain: Bool, profiles bundledProfiles: [Data] = []) throws -> String {
         try requireAvailable()
         guard !p12.isEmpty, p12.count <= 100_000 else { throw CertificateStoreError.tooLarge }
         let inspected = try Self.inspect(p12: p12, password: password)
@@ -173,6 +173,7 @@ final class CertificateStore: ObservableObject {
         next.identities.append(record)
         if retain { next.retained[id] = material } else { next.retained.removeValue(forKey: id) }
         next.selectedIdentityID = id
+        try addProfiles(bundledProfiles, into: &next)
         try commit(next)
         // An unsaved identity remains available until this process exits or the user clears it.
         sessionIdentities[id] = material
@@ -190,6 +191,23 @@ final class CertificateStore: ObservableObject {
         next.profiles.append(profile)
         try commit(next)
         return profile.id
+    }
+
+    func importProfiles(_ files: [Data]) throws {
+        try requireAvailable()
+        var next = state
+        try addProfiles(files, into: &next)
+        try commit(next)
+    }
+
+    private func addProfiles(_ files: [Data], into next: inout State) throws {
+        guard files.count <= 128 else { throw CertificateStoreError.tooMany }
+        for file in files {
+            guard file.count <= 1_000_000 else { throw CertificateStoreError.tooLarge }
+            let profile = try StoredProfile(data: file)
+            next.profiles.removeAll { $0.id == profile.id }
+            next.profiles.append(profile)
+        }
     }
 
     func selectIdentity(_ id: String) throws {

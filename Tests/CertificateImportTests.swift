@@ -23,7 +23,8 @@ final class CertificateImportTests: XCTestCase {
         }
         for name in ["签名.p12", "account.P12", "test.PfX"] { XCTAssertEqual(kind(name), .identity) }
         for name in ["开发.mobileprovision", "prod.PROVISIONPROFILE"] { XCTAssertEqual(kind(name), .profile) }
-        for name in ["test.p12.zip", "my.mobileconfig", "other.cer", "secret.p8", "unknown"] { XCTAssertNil(kind(name)) }
+        XCTAssertEqual(kind("test.p12.zip"), .archive)
+        for name in ["my.mobileconfig", "other.cer", "secret.p8", "unknown"] { XCTAssertNil(kind(name)) }
     }
 
     func testCoordinatedFolderReadOnlyListsRegularImmediateFiles() throws {
@@ -35,7 +36,7 @@ final class CertificateImportTests: XCTestCase {
         let sample = Data([1, 2, 3, 4])
         try sample.write(to: cert)
         try sample.write(to: profile)
-        try sample.write(to: root.appendingPathComponent("skip.zip"))
+        try sample.write(to: root.appendingPathComponent("skip.txt"))
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: false)
         try sample.write(to: sub.appendingPathComponent("skip.pfx"))
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link.p12"), withDestinationURL: cert)

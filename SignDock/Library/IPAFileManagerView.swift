@@ -201,6 +201,8 @@ private struct IPAFileDetailView: View {
     @State private var name = ""
     @State private var deleting = false
     @State private var message = ""
+    @State private var installInfo: IPAInfo?
+    @State private var showingInstall = false
 
     var body: some View {
         Group {
@@ -252,6 +254,11 @@ private struct IPAFileDetailView: View {
                     }
                     Button(String(localized: "Cancel", table: "Library"), role: .cancel) {}
                 }
+                .navigationDestination(isPresented: $showingInstall) {
+                    if let info = installInfo, let file = try? store.fileURL(for: item) {
+                        InstallView(file: file, info: info, hash: item.sha256, promptToInstall: true)
+                    }
+                }
             } else {
                 ContentUnavailableView { Label { Text("File removed", tableName: "Library") } icon: { Image(systemName: "doc") } }
             }
@@ -269,6 +276,17 @@ private struct IPAFileDetailView: View {
         }
         .dockActionStyle(.primary)
         if let url = try? store.fileURL(for: item) {
+            if item.kind == .signed {
+                Button {
+                    Task {
+                        do {
+                            installInfo = try await Task.detached(priority: .userInitiated) { try IPAEditor.inspect(url) }.value
+                            showingInstall = true
+                        } catch { message = error.localizedDescription }
+                    }
+                } label: { Label("安装", systemImage: "arrow.down.app") }
+                    .dockActionStyle(.secondary)
+            }
             ShareLink(item: url) {
                 Label { Text("Share IPA", tableName: "Library") } icon: { Image(systemName: "square.and.arrow.up") }
                     .fixedSize(horizontal: false, vertical: true)

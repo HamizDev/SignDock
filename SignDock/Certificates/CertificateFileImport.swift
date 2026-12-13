@@ -10,7 +10,7 @@ enum CertificateImportSource: String, Identifiable {
     // concrete types and permit generic items too. Validate after selection.
     var contentTypes: [UTType] {
         guard self != .folder else { return [.folder] }
-        var types: [UTType] = [.pkcs12]
+        var types: [UTType] = [.pkcs12, .zip]
         for ext in ["p12", "pfx", "mobileprovision", "provisionprofile"] {
             if let type = UTType(filenameExtension: ext), !types.contains(type) { types.append(type) }
             for type in UTType.types(tag: ext, tagClass: .filenameExtension, conformingTo: nil)
@@ -22,17 +22,24 @@ enum CertificateImportSource: String, Identifiable {
 }
 
 enum CertificateFileKind: Sendable {
-    case identity, profile
+    case identity, profile, archive
 
     init?(url: URL) {
         switch url.pathExtension.lowercased() {
         case "p12", "pfx": self = .identity
         case "mobileprovision", "provisionprofile": self = .profile
+        case "zip": self = .archive
         default: return nil
         }
     }
 
-    var limit: Int { self == .identity ? 100_000 : 1_000_000 }
+    var limit: Int {
+        switch self {
+        case .identity: 100_000
+        case .profile: 1_000_000
+        case .archive: 8_000_000
+        }
+    }
 }
 
 enum CertificateFileError: LocalizedError {
@@ -40,8 +47,8 @@ enum CertificateFileError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupported:
-            return certificateText("请选择 .p12、.pfx、.mobileprovision 或 .provisionprofile 文件。压缩包请先解压。",
-                "Select a .p12, .pfx, .mobileprovision or .provisionprofile file. Unzip archives first.")
+            return certificateText("请选择 .p12、.pfx、.mobileprovision、.provisionprofile 或证书 ZIP。",
+                "Select a .p12, .pfx, .mobileprovision, .provisionprofile or certificate ZIP.")
         case .unreadable:
             return certificateText("无法读取文件。请在“文件”中下载到本机，再从文件夹导入。",
                 "Unable to read the file. Download it in Files, then import from its folder.")
@@ -177,12 +184,12 @@ struct CertificateFolderBrowser: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(files) { file in
-                        let identity = CertificateFileKind(url: file.url) == .identity
+                        let kind = CertificateFileKind(url: file.url)
                         Button { select(file) } label: {
-                            Label(file.url.lastPathComponent, systemImage: identity ? "person.badge.key.fill" : "doc.badge.gearshape")
+                            Label(file.url.lastPathComponent, systemImage: kind == .identity ? "person.badge.key.fill" : kind == .archive ? "doc.zipper" : "doc.badge.gearshape")
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .accessibilityIdentifier(identity ? "certificate-folder.identity" : "certificate-folder.profile")
+                        .accessibilityIdentifier(kind == .identity ? "certificate-folder.identity" : kind == .archive ? "certificate-folder.archive" : "certificate-folder.profile")
                     }
                 }
             }

@@ -3,6 +3,34 @@ import ZIPFoundation
 @testable import SignDock
 
 final class ProjectAndFileToolsTests: XCTestCase {
+    func testPublicGitHubReleaseSourceChecksAssetTypeAndDownloadOrigin() throws {
+        let url = try XCTUnwrap(URL(string: "https://github.com/example/Fixture/releases"))
+        let repo = try XCTUnwrap(GitHubReleaseCatalog(url))
+        XCTAssertEqual(repo.endpoint.path, "/repos/example/Fixture/releases")
+        XCTAssertNil(GitHubReleaseCatalog(try XCTUnwrap(URL(string: "https://example.test/example/Fixture/releases"))))
+        let hash = String(repeating: "a", count: 64)
+        let json = """
+        [{"tag_name":"v1","body":"Fixture notes","draft":false,"assets":[
+         {"id":11,"name":"Fixture.ipa","state":"uploaded","size":128,"digest":"sha256:\(hash)",
+          "browser_download_url":"https://github.com/example/Fixture/releases/download/v1/Fixture.ipa"},
+         {"id":12,"name":"Different.tipa","state":"uploaded","size":128,
+          "browser_download_url":"https://github.com/example/Other/releases/download/v1/Different.tipa"},
+         {"id":13,"name":"Source.zip","state":"uploaded","size":128,
+          "browser_download_url":"https://github.com/example/Fixture/releases/download/v1/Source.zip"}]}]
+        """
+        let source = try repo.parse(Data(json.utf8), source: url, id: UUID())
+        let asset = try XCTUnwrap(source.gitHubAssets?.first)
+        XCTAssertEqual(source.gitHubAssets?.count, 1)
+        XCTAssertEqual(asset.sha256, hash)
+        XCTAssertEqual(asset.tag, "v1")
+    }
+
+    func testCertificateZipRoundTripAndRejectsUnrelatedArchive() throws {
+        let payload = Data([1, 2, 3])
+        let archive = try CertificateBundle.backup(p12: payload, profiles: [])
+        XCTAssertEqual(try CertificateBundle(data: archive).p12, payload)
+        XCTAssertThrowsError(try CertificateBundle(data: Data("not a zip".utf8)))
+    }
     func testProjectUpdateKeepsOverridesAndMovesThemToTheNewComponentPath() throws {
         func info(_ path: String, version: String) -> IPAInfo {
             IPAInfo(filename: "Fixture.ipa", name: "Fixture", bundle: "com.example.app", version: version,

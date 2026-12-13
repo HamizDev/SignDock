@@ -61,6 +61,7 @@ struct SourceRecord: Codable, Identifiable, Sendable, Equatable {
     let identifier: String?
     let apps: [SourceApplication]
     let refreshedAt: Date
+    var gitHubAssets: [GitHubReleaseAsset]? = nil
 }
 
 enum SourceCatalog {

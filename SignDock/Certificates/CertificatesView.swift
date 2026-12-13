@@ -16,6 +16,7 @@ struct CertificatesView: View {
     private struct IdentityImport: Identifiable {
         let id = UUID()
         let bytes: Data
+        var profiles: [Data] = []
     }
 
     var body: some View {
@@ -55,7 +56,8 @@ struct CertificatesView: View {
                 .accessibilityIdentifier("certificates.import-folder")
                 if reading { ProgressView(certificateText("正在读取文件…", "Reading file…")) }
             } footer: {
-                Text(certificateText("如果文件显示为灰色，请从文件夹导入。", "If a file is dimmed, import it from its folder."))
+                Text(certificateText("也可选择证书 ZIP。文件置灰时，从它所在的文件夹导入。",
+                    "Certificate ZIPs are supported. If a file is dimmed, import it from its folder."))
             }
             .disabled(!store.isAvailable || reading)
 
@@ -134,7 +136,7 @@ struct CertificatesView: View {
             }
         }
         .sheet(item: $pendingIdentity) { input in
-            CertificateImportView(store: store, p12: input.bytes)
+            CertificateImportView(store: store, p12: input.bytes, profiles: input.profiles)
                 .dockSheetPresentation()
         }
         .navigationDestination(item: $importedProfileID) { id in
@@ -157,6 +159,11 @@ struct CertificatesView: View {
                 switch input.kind {
                 case .identity: pendingIdentity = IdentityImport(bytes: input.bytes)
                 case .profile: importedProfileID = try store.importProfile(input.bytes)
+                case .archive:
+                    let bytes = input.bytes
+                    let archive = try await Task.detached(priority: .userInitiated) { try CertificateBundle(data: bytes) }.value
+                    if let p12 = archive.p12 { pendingIdentity = IdentityImport(bytes: p12, profiles: archive.profiles) }
+                    else { try store.importProfiles(archive.profiles) }
                 }
             } catch {
                 errorMessage = error.localizedDescription
@@ -169,6 +176,7 @@ struct CertificatesView: View {
 private struct CertificateImportView: View {
     @ObservedObject var store: CertificateStore
     let p12: Data
+    let profiles: [Data]
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var password = ""
@@ -183,6 +191,7 @@ private struct CertificateImportView: View {
                     SecureField(certificateText("P12 密码", "P12 password"), text: $password)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     Toggle(certificateText("保存在此设备钥匙串", "Save in this device's Keychain"), isOn: $retain)
+                    if !profiles.isEmpty { Text("同时导入 ZIP 中的 \(profiles.count) 份描述文件").font(.footnote) }
                 }
                 Section {
                     Text(certificateText("关闭保存后，本次仍可签名；重新打开 App 可能需要再次导入 P12 和密码。", "With saving disabled, you can sign during this session. You may need to import the P12 and password again after reopening the app."))
@@ -201,7 +210,7 @@ private struct CertificateImportView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(certificateText("导入", "Import")) {
                         do {
-                            try store.importIdentity(p12: p12, password: password, name: name, retain: retain)
+                            try store.importIdentity(p12: p12, password: password, name: name, retain: retain, profiles: profiles)
                             password = ""
                             dismiss()
                         } catch { self.error = error.localizedDescription }

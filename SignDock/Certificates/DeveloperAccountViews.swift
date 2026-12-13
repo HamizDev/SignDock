@@ -8,7 +8,7 @@ struct DevelopmentCertificateView: View {
 
     var body: some View {
         Form {
-            Section("Apple Development") {
+            Section {
                 if let pending = model.pendingDevelopmentName {
                     DockDetailValue(title: "待处理申请", value: pending)
                     Button("查找已签发证书") { run(allowSubmission: false) }
@@ -26,6 +26,8 @@ struct DevelopmentCertificateView: View {
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("developer.issue-certificate")
                 }
+            } header: {
+                Text("Apple Development")
             } footer: {
                 Text("使用已配置的 App Store Connect 团队 API 密钥。私钥在本机生成并保存到钥匙串，向 Apple 提交证书签名请求。")
             }
@@ -61,7 +63,7 @@ struct DeviceRegistrationView: View {
 
     var body: some View {
         Form {
-            Section("iPhone 或 iPad") {
+            Section {
                 TextField("设备名称", text: $name)
                     .accessibilityIdentifier("developer.device-name")
                 TextField("设备 UDID", text: $udid)
@@ -77,6 +79,8 @@ struct DeviceRegistrationView: View {
                 }
                 .dockActionStyle(.primary)
                 .disabled(name.isEmpty || udid.isEmpty)
+            } header: {
+                Text("iPhone 或 iPad")
             } footer: {
                 Text("可在 Mac 的 Finder 或 Xcode 的设备列表中复制 UDID。Apple 已登记的同一设备会直接复用。")
             }

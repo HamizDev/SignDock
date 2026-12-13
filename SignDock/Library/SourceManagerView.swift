@@ -9,6 +9,8 @@ struct SourceManagerView: View {
     @State private var url = ""
     @State private var message = ""
     @State private var pendingDelete: SourceRecord?
+    @State private var search = ""
+    @State private var showSearch = false
 
     var body: some View {
         List {
@@ -25,7 +27,11 @@ struct SourceManagerView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(source.name).font(.headline)
                             Text(SourceURLPolicy.display(source.url)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            Text("\(source.apps.count) applications", tableName: "Library").font(.caption).foregroundStyle(.secondary)
+                            if let releases = source.gitHubAssets {
+                                Text("GitHub Releases · \(releases.count) 个附件").font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Text("\(source.apps.count) applications", tableName: "Library").font(.caption).foregroundStyle(.secondary)
+                            }
                         }.padding(.vertical, 3)
                     }
                     .swipeActions {
@@ -43,7 +49,7 @@ struct SourceManagerView: View {
                     }
                 }
             } footer: {
-                Text("Supports AltStore-style IPA sources. Sources supply their own descriptions and checksums; SignDock does not authenticate publishers.", tableName: "Library")
+                Text("支持 AltStore JSON 和公开的 GitHub Releases。")
             }
             if let error = store.lastError { Section { Text(error).foregroundStyle(.red) } }
             if !message.isEmpty { Section { Text(message).foregroundStyle(.red) } }
@@ -53,7 +59,28 @@ struct SourceManagerView: View {
         }
         .accessibilityIdentifier("screen.sources")
         .navigationTitle(Text("Sources", tableName: "Library"))
+        .navigationDestination(isPresented: $showSearch) {
+            List {
+                if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView("搜索全部软件源", systemImage: "magnifyingglass")
+                } else {
+                    searchResults
+                }
+            }
+            .navigationTitle("搜索软件源")
+            .searchable(text: $search, prompt: "应用名、Bundle ID 或附件")
+        }
+        .refreshable {
+            for source in store.sources {
+                do { try await store.refresh(source) }
+                catch { message = error.localizedDescription }
+            }
+        }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showSearch = true } label: { Label("搜索全部软件源", systemImage: "magnifyingglass") }
+                    .disabled(store.sources.isEmpty)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { adding = true } label: {
                     Label { Text("Add source", tableName: "Library") } icon: { Image(systemName: "plus") }
@@ -96,6 +123,32 @@ struct SourceManagerView: View {
         }
     }
 
+    private var searchResults: some View {
+        ForEach(store.sources) { source in
+            let matches = source.apps.filter {
+                $0.name.localizedStandardContains(search) || $0.bundleIdentifier.localizedStandardContains(search)
+            }
+            let assets = (source.gitHubAssets ?? []).filter {
+                $0.fileName.localizedStandardContains(search) || $0.tag.localizedStandardContains(search)
+            }
+            if !matches.isEmpty || !assets.isEmpty {
+                Section(source.name) {
+                    ForEach(matches) { app in
+                        NavigationLink(app.name) {
+                            SourceApplicationView(store: store, library: library, sourceID: source.id, appID: app.id,
+                                onOpen: onOpen, onInstall: onInstall)
+                        }
+                    }
+                    ForEach(assets) { asset in
+                        NavigationLink(asset.fileName) {
+                            GitHubAssetView(store: store, library: library, source: source, asset: asset, onOpen: onOpen, onInstall: onInstall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func removePresented(for source: SourceRecord) -> Binding<Bool> {
         Binding(get: { pendingDelete?.id == source.id }, set: { presented in
             if !presented, pendingDelete?.id == source.id { pendingDelete = nil }
@@ -125,7 +178,22 @@ private struct SourceDetailView: View {
                         }
                         if !message.isEmpty { Text(message).foregroundStyle(.red) }
                     }
-                    Section {
+                    if let assets = source.gitHubAssets {
+                        Section("发布附件") {
+                            let matches = assets.filter { search.isEmpty || $0.fileName.localizedStandardContains(search) || $0.tag.localizedStandardContains(search) }
+                            if matches.isEmpty { Text("没有可用的 IPA 或 TIPA 附件。").foregroundStyle(.secondary) }
+                            ForEach(matches) { asset in
+                                NavigationLink {
+                                    GitHubAssetView(store: store, library: library, source: source, asset: asset, onOpen: onOpen, onInstall: onInstall)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(asset.fileName).font(.headline)
+                                        Text(asset.tag).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    } else { Section {
                         ForEach(source.apps.filter { search.isEmpty || $0.name.localizedStandardContains(search) || $0.bundleIdentifier.localizedStandardContains(search) }) { app in
                             NavigationLink {
                                 SourceApplicationView(store: store, library: library, sourceID: sourceID, appID: app.id, onOpen: onOpen, onInstall: onInstall)
@@ -137,7 +205,7 @@ private struct SourceDetailView: View {
                                 }.padding(.vertical, 3)
                             }
                         }
-                    } header: { Text("Applications", tableName: "Library") }
+                    } header: { Text("Applications", tableName: "Library") } }
                 }
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -157,6 +225,51 @@ private struct SourceDetailView: View {
         .navigationTitle(Text("Source details", tableName: "Library"))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: Text("Name or Bundle ID", tableName: "Library"))
+    }
+}
+
+private struct GitHubAssetView: View {
+    @ObservedObject var store: SourceStore
+    @ObservedObject var library: IPALibraryStore
+    let source: SourceRecord
+    let asset: GitHubReleaseAsset
+    let onOpen: (URL) -> Void
+    let onInstall: (URL) -> Void
+    @State private var error = ""
+
+    var body: some View {
+        List {
+            Section {
+                DockDetailValue(title: "附件", value: asset.fileName)
+                DockDetailValue(title: "发布标签", value: asset.tag, monospaced: true)
+                LabeledContent("大小", value: ByteCountFormatter.string(fromByteCount: asset.size, countStyle: .file))
+                if let hash = asset.sha256 { DockDetailValue(title: "SHA-256", value: hash, monospaced: true) }
+                if let notes = asset.notes { Text(notes).font(.footnote).textSelection(.enabled) }
+            }
+            Section {
+                Button("下载并导入", systemImage: "arrow.down.circle") { download(then: onOpen) }
+                    .dockActionStyle(.primary)
+                Button("签名并安装", systemImage: "arrow.down.app") { download(then: onInstall) }
+                    .dockActionStyle()
+            }.disabled(store.downloadingName != nil)
+            if let name = store.downloadingName {
+                DownloadStatusView(name: name, progress: store.downloadProgress, cancel: store.cancelDownload)
+            }
+            if !error.isEmpty { Section { Text(error).font(.footnote) } }
+        }
+        .navigationTitle("GitHub Releases")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func download(then completion: @escaping (URL) -> Void) {
+        error = ""
+        Task {
+            do {
+                let item = try await store.downloadGitHubAsset(asset, source: source, library: library)
+                completion(try library.fileURL(for: item))
+            } catch is CancellationError { error = "下载已取消。" }
+            catch { self.error = error.localizedDescription }
+        }
     }
 }
 
