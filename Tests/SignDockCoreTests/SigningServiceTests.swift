@@ -10,7 +10,7 @@ import ZIPFoundation
 /// authorize installation on an iPhone. Tests prove local signing integrity.
 final class SigningServiceTests: XCTestCase {
     func testUserLibraryLinksToSelectedComponentAndGetsItsOwnSignature() async throws {
-        let fixture = try Fixture()
+        let fixture = try Fixture(codeOffset: 0x400)
         defer { fixture.remove() }
         let input = try Archive(url: fixture.input, accessMode: .read)
         let helper = try fixture.read(input, "Payload/Main.app/Frameworks/Helper.framework/Helper")
@@ -29,6 +29,22 @@ final class SigningServiceTests: XCTestCase {
             .init(path: "@loader_path/SignDockLibraries/Library.dylib", weak: true)))
         let root = try fixture.read(output, "Payload/Main.app/Main")
         XCTAssertFalse(try RorkSigner.dylibLoadCommands(in: root).contains { $0.path.contains("SignDockLibraries") })
+    }
+
+    func testLibraryThatConsumesSignatureSpaceLeavesNoPartialIPA() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let input = try Archive(url: fixture.input, accessMode: .read)
+        let dylib = try fixture.read(input, "Payload/Main.app/Frameworks/Helper.framework/Helper")
+        let library = fixture.root.appendingPathComponent("Library.dylib")
+        try dylib.write(to: library)
+        let original = try Data(contentsOf: fixture.input)
+        var request = fixture.request(profiles: try fixture.profiles())
+        request.libraries = [SigningLibrary(file: library, componentPath: "Payload/Main.app/PlugIns/Share.appex/Info.plist",
+            sha256: dylib.fingerprint, weak: true)]
+        await assertFails(request)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.output.path))
+        XCTAssertEqual(try Data(contentsOf: fixture.input), original)
     }
     func testDevelopmentCertificateRequestCanBeRecoveredAndUsedToSign() async throws {
         let fixture = try Fixture()
@@ -244,7 +260,7 @@ private final class Fixture {
     private let certificateURL: URL
     private let keyURL: URL
 
-    init() throws {
+    init(codeOffset: Int = 0x100) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("SignDock-CI-" + UUID().uuidString, isDirectory: true)
         input = root.appendingPathComponent("Input.ipa"); output = root.appendingPathComponent("Output.ipa")
         certificateURL = root.appendingPathComponent("synthetic-cert.pem"); keyURL = root.appendingPathComponent("synthetic-key.pem")
@@ -278,7 +294,7 @@ private final class Fixture {
                 "CFBundleVersion": "1", "MinimumOSVersion": "17.0", "CFBundlePackageType": path.hasSuffix("framework") ? "FMWK" : "APPL"]
             try add(try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
                     path: path + "/Info.plist", archive: archive)
-            var code = Self.executable()
+            var code = Self.executable(codeOffset: codeOffset)
             if path.hasSuffix("framework") { Self.writeWord(6, at: 12, to: &code) }
             try add(code, path: path + "/" + executable, archive: archive)
         }
@@ -356,11 +372,12 @@ private final class Fixture {
 
     /// Minimal 64-bit Mach-O with a __TEXT section and spare load-command room.
     /// It is a synthetic signing input, not an executable app for device testing.
-    static func executable() -> Data {
-        var data = Data(repeating: 0, count: 0x130)
+    static func executable(codeOffset: Int = 0x100) -> Data {
+        let length = codeOffset + 0x30
+        var data = Data(repeating: 0, count: length)
         let words: [(Int, UInt32)] = [(0, 0xfeedfacf), (4, 0x0100000c), (12, 2), (16, 1), (20, 152),
-            (32, 0x19), (36, 152), (64, 0x1000), (80, 0x130), (88, 7), (92, 5), (96, 1),
-            (136, 0x100), (144, 0x20), (152, 0x100), (156, 2), (168, 0x80000400)]
+            (32, 0x19), (36, 152), (64, 0x1000), (80, UInt32(length)), (88, 7), (92, 5), (96, 1),
+            (136, UInt32(codeOffset)), (144, 0x20), (152, UInt32(codeOffset)), (156, 2), (168, 0x80000400)]
         for (offset, value) in words {
             writeWord(value, at: offset, to: &data)
         }
