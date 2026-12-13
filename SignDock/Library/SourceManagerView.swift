@@ -4,6 +4,7 @@ struct SourceManagerView: View {
     @ObservedObject var store: SourceStore
     @ObservedObject var library: IPALibraryStore
     let onOpen: (URL) -> Void
+    let onInstall: (URL) -> Void
     @State private var adding = false
     @State private var url = ""
     @State private var message = ""
@@ -19,7 +20,7 @@ struct SourceManagerView: View {
                 }
                 ForEach(store.sources) { source in
                     NavigationLink {
-                        SourceDetailView(store: store, library: library, sourceID: source.id, onOpen: onOpen)
+                        SourceDetailView(store: store, library: library, sourceID: source.id, onOpen: onOpen, onInstall: onInstall)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(source.name).font(.headline)
@@ -107,6 +108,7 @@ private struct SourceDetailView: View {
     @ObservedObject var library: IPALibraryStore
     let sourceID: UUID
     let onOpen: (URL) -> Void
+    let onInstall: (URL) -> Void
     @State private var search = ""
     @State private var message = ""
 
@@ -126,7 +128,7 @@ private struct SourceDetailView: View {
                     Section {
                         ForEach(source.apps.filter { search.isEmpty || $0.name.localizedStandardContains(search) || $0.bundleIdentifier.localizedStandardContains(search) }) { app in
                             NavigationLink {
-                                SourceApplicationView(store: store, library: library, sourceID: sourceID, appID: app.id, onOpen: onOpen)
+                                SourceApplicationView(store: store, library: library, sourceID: sourceID, appID: app.id, onOpen: onOpen, onInstall: onInstall)
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(app.name).font(.headline)
@@ -164,6 +166,7 @@ private struct SourceApplicationView: View {
     let sourceID: UUID
     let appID: String
     let onOpen: (URL) -> Void
+    let onInstall: (URL) -> Void
     @State private var message = ""
     @State private var downloadTask: Task<Void, Never>?
 
@@ -200,19 +203,15 @@ private struct SourceApplicationView: View {
                                     Text("The download will be checked against the source's SHA-256. The publisher is unverified.", tableName: "Library").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Button {
-                                    message = ""
-                                    downloadTask = Task {
-                                        defer { downloadTask = nil }
-                                        do {
-                                            let item = try await store.download(release, app: app, source: source, library: library)
-                                            onOpen(try library.fileURL(for: item))
-                                        } catch is CancellationError {
-                                            message = String(localized: "Download cancelled.", table: "Library")
-                                        } catch { message = error.localizedDescription }
-                                    }
+                                    download(release, app: app, source: source, completion: onOpen)
                                 } label: {
                                     Label { Text("Download and import", tableName: "Library") } icon: { Image(systemName: "arrow.down.circle") }
                                 }
+                                .dockActionStyle(.secondary)
+                                .disabled(store.downloadingName != nil)
+                                Button {
+                                    download(release, app: app, source: source, completion: onInstall)
+                                } label: { Label("签名并安装", systemImage: "arrow.down.app") }
                                 .dockActionStyle(.secondary)
                                 .disabled(store.downloadingName != nil)
                             }.padding(.vertical, 5)
@@ -225,6 +224,19 @@ private struct SourceApplicationView: View {
         }
         .navigationTitle(Text("Application", tableName: "Library"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func download(_ release: SourceRelease, app: SourceApplication, source: SourceRecord, completion: @escaping (URL) -> Void) {
+        message = ""
+        downloadTask = Task {
+            defer { downloadTask = nil }
+            do {
+                let item = try await store.download(release, app: app, source: source, library: library)
+                completion(try library.fileURL(for: item))
+            } catch is CancellationError {
+                message = String(localized: "Download cancelled.", table: "Library")
+            } catch { message = error.localizedDescription }
+        }
     }
 }
 

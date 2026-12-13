@@ -57,7 +57,13 @@ final class SignDockUITests: XCTestCase {
             }
             capture("\(destination.image)-zh-Hans-\(name)", in: app, expectedAppearance: appearance)
 
-            if destination.screen == "screen.sources" {
+            if destination.screen == "screen.certificates" {
+                tap(app.buttons["certificates.developer-center"])
+                assertScreen("screen.developer-center", title: "开发者管理", in: app)
+                capture("11-developer-center-\(name)", in: app, expectedAppearance: appearance)
+                tap(app.navigationBars["开发者管理"].buttons.element(boundBy: 0))
+                assertScreen("screen.certificates", title: "证书", in: app)
+            } else if destination.screen == "screen.sources" {
                 XCTAssertFalse(app.keyboards.firstMatch.exists, "Sources must open directly without presenting a keyboard.")
                 tap(app.buttons["action.add-source"])
                 assertScreen("screen.add-source", title: "添加软件源", in: app)

@@ -7,6 +7,30 @@ final class IPAEditorTests: XCTestCase {
     private let watchPath = "Payload/Fixture.app/Watch/Companion.app/Info.plist"
     private let extensionPath = "Payload/Fixture.app/Watch/Companion.app/PlugIns/Watch.appex/Info.plist"
 
+    func testPackagesAnAppDirectoryAndAddsIconVariantsOnlyToOutput() throws {
+        let temporary = try directory()
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let app = temporary.appendingPathComponent("Fixture.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: false)
+        let original = ["CFBundleIdentifier": "com.example.fixture", "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0"]
+        let bytes = try PropertyListSerialization.data(fromPropertyList: original, format: .xml, options: 0)
+        try bytes.write(to: app.appendingPathComponent("Info.plist"))
+        let input = temporary.appendingPathComponent("Original.ipa")
+        try IPAEditor.packageAppFolder(app, output: input)
+        let icon = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMINt8DAAInAUfE6kmZAAAAAElFTkSuQmCC"))
+        let output = temporary.appendingPathComponent("Edited.ipa")
+        _ = try IPAEditor.edit(input, output: output, bundle: "com.example.fixture", name: "Icon Test", version: "1.0",
+            build: "1", icon: IPAIcon.prepare(icon))
+        let archive = try Archive(url: output, accessMode: .read)
+        let names = archive.map(\.path).filter { $0.contains("SignDockIcon-") }
+        XCTAssertEqual(names.count, 4)
+        let changed = try plist(output, path: mainPath)
+        XCTAssertNotNil(changed["CFBundleIcons~ipad"])
+        XCTAssertNotNil(changed["CFBundleIcons"])
+        XCTAssertNil(try plist(input, path: mainPath)["CFBundleIcons"])
+        XCTAssertEqual(try Data(contentsOf: app.appendingPathComponent("Info.plist")), bytes)
+    }
+
     func testExplicitWatchMappingsRewriteReferencesOnceAndKeepInput() throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }

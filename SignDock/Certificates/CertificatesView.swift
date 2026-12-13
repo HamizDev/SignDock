@@ -269,6 +269,11 @@ private struct CertificateDetailView: View {
                 Section(certificateText("私钥", "Private key")) {
                     Text(keyStatus(certificate)).fixedSize(horizontal: false, vertical: true)
                     if store.hasMaterial(identityID: identityID) {
+                        NavigationLink {
+                            CertificateExportView(store: store, identityID: identityID)
+                        } label: {
+                            Label(certificateText("导出加密 P12", "Export encrypted P12"), systemImage: "square.and.arrow.up")
+                        }
                         Button(role: .destructive) { forgetting = true } label: {
                             Label(certificateText("移除此设备上的私钥", "Remove private key from this device"), systemImage: "minus.circle")
                                 .frame(maxWidth: .infinity)

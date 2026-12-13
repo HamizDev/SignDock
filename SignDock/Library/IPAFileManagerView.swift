@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct IPAFileManagerView: View {
     @ObservedObject var store: IPALibraryStore
     let onOpen: (URL) -> Void
+    let onImportPackage: (URL) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var search = ""
     @State private var filter: LibraryItem.Kind?
@@ -39,6 +40,13 @@ struct IPAFileManagerView: View {
                     fileTypePicker.pickerStyle(.segmented)
                 }
                 if busy { ProgressView { Text("Importing IPA…", tableName: "Library") } }
+                NavigationLink {
+                    let tools = LocalFileTools()
+                    LocalFileBrowser(tools: tools, folder: tools.root, openPackage: onImportPackage)
+                } label: {
+                    Label("文件工具", systemImage: "folder.badge.gearshape")
+                }
+                .accessibilityIdentifier("files.tools")
                 if let error = store.lastError { Text(error).foregroundStyle(.red) }
                 if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
             } footer: {
@@ -97,7 +105,7 @@ struct IPAFileManagerView: View {
                 .accessibilityIdentifier("action.import-ipa")
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: WorkspaceView.importTypes, allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
                 busy = true

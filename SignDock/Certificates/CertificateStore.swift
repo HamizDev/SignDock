@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import Security
+import RorkSign
 
 struct StoredCertificate: Codable, Identifiable, Sendable {
     /// SHA-256 of the DER certificate; importing the same certificate updates one record.
@@ -241,14 +242,20 @@ final class CertificateStore: ObservableObject {
     }
 
     func material(identityID: String) throws -> SavedIdentity {
-        try requireAvailable()
-        guard let record = identities.first(where: { $0.id == identityID }),
-              let material = sessionIdentities[identityID] ?? state.retained[identityID],
-              material.certificate == record.certificateDER else { throw CertificateStoreError.identityRequired }
+        let material = try storedCredential(identityID: identityID)
+        guard let record = identities.first(where: { $0.id == identityID }) else { throw CertificateStoreError.identityRequired }
         let current = CertificateStatusRules.trust(success: false, errorCode: nil, dates: record.dates)
         guard current != .expired, current != .notYetValid, record.check?.trust != .revoked else {
             throw CertificateStoreError.unusableCertificate
         }
+        return material
+    }
+
+    func storedCredential(identityID: String) throws -> SavedIdentity {
+        try requireAvailable()
+        guard let record = identities.first(where: { $0.id == identityID }),
+              let material = sessionIdentities[identityID] ?? state.retained[identityID],
+              material.certificate == record.certificateDER else { throw CertificateStoreError.identityRequired }
         return material
     }
 
@@ -396,6 +403,12 @@ final class CertificateStore: ObservableObject {
     }
 
     private static func inspect(p12: Data, password: String) throws -> (der: Data, chain: [Data], name: String) {
+        // Use the same PKCS#12 reader as the signer for recent PBES2 exports.
+        // Retain Security's importer for existing Keychain records and inputs.
+        if let identity = try? SigningIdentity(pkcs12Data: p12, password: password) {
+            let summary = LocalCertificate(data: identity.certificateDER).name
+            return (identity.certificateDER, identity.additionalCertificatesDER, normalizedName(summary))
+        }
         var raw: CFArray?
         let status = SecPKCS12Import(p12 as CFData, [kSecImportExportPassphrase as String: password] as CFDictionary, &raw)
         guard status == errSecSuccess, let items = raw as? [[String: Any]], items.count == 1,
@@ -410,7 +423,11 @@ final class CertificateStore: ObservableObject {
         let chain = (items.first?[kSecImportItemCertChain as String] as? [SecCertificate] ?? [])
             .map { SecCertificateCopyData($0) as Data }
         let summary = SecCertificateCopySubjectSummary(certificate) as String? ?? "Certificate"
+        return (der, chain, normalizedName(summary))
+    }
+
+    private static func normalizedName(_ summary: String) -> String {
         let name = String(summary.prefix(100)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (der, chain, name.isEmpty ? "Certificate" : name)
+        return name.isEmpty ? "Certificate" : name
     }
 }

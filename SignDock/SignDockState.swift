@@ -22,6 +22,11 @@ final class SignDockState: ObservableObject {
         await workspace.open(url, library: library, importing: importing)
     }
 
+    func openForInstall(_ url: URL) async {
+        selection = .workspace
+        if await workspace.open(url, library: library) { workspace.confirmingInstall = true }
+    }
+
     func provision(_ bundle: String) {
         provisioning.bundle = bundle
         provisioning.plan = nil

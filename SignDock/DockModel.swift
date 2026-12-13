@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import RorkSign
 
 struct ProvisionPlan {
     let bundle: String
@@ -33,6 +34,8 @@ final class DockModel: ObservableObject {
     @Published var message = ""
     @Published var busy = false
     @Published var logs: [String] = []
+    @Published private(set) var pendingDevelopmentName: String?
+    @Published private(set) var teamCertificates: [Resource] = []
 
     init() {
         do {
@@ -57,21 +60,27 @@ final class DockModel: ObservableObject {
 
     @discardableResult
     func saveCredentials(_ input: TeamCredentials) -> Bool {
+        guard !busy else { return false }
         do {
             try input.validate()
             try Vault.save(JSONEncoder().encode(input), name: "team")
             credentials = input
             invalidateResources()
+            teamCertificates = []
+            updatePendingDevelopment()
             report("Team API key saved locally.")
             return true
         } catch { report(error.localizedDescription); return false }
     }
 
     func forgetCredentials() {
+        guard !busy else { return }
         do {
             try Vault.remove("team")
             credentials = nil
             invalidateResources()
+            teamCertificates = []
+            pendingDevelopmentName = nil
             report("Local API key removed. Apple key was not revoked.")
         } catch { report(error.localizedDescription) }
     }
@@ -130,6 +139,112 @@ final class DockModel: ObservableObject {
         plan = nil
     }
 
+    func updatePendingDevelopment() {
+        guard let issuer = credentials?.issuerID else { pendingDevelopmentName = nil; return }
+        do { pendingDevelopmentName = try PendingDevelopmentCertificate.load(issuerID: issuer)?.name }
+        catch { report(error.localizedDescription) }
+    }
+
+    /// A retry first checks Apple for a certificate with the same public key.
+    /// Recoveries can finish local persistence even after the app was terminated.
+    func issueDevelopmentCertificate(store: CertificateStore, name: String, allowSubmission: Bool) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false; updatePendingDevelopment() }
+        do {
+            guard store.isAvailable else { throw CertificateStoreError.unavailable }
+            guard let credentials else { throw DockError.invalid("请先配置团队 API 密钥。") }
+            let api = AppleAPI(credentials: credentials)
+            let issuer = credentials.issuerID
+            let key = PendingDevelopmentCertificate.accountKey(issuerID: issuer)
+            let pending: PendingDevelopmentCertificate
+            let request: DevelopmentCertificateRequest
+            let certificates = try await api.certificates()
+            if let saved = try PendingDevelopmentCertificate.load(issuerID: issuer) {
+                pending = saved
+                request = try await Task.detached(priority: .userInitiated) { try saved.restoreRequest() }.value
+            } else {
+                guard allowSubmission else { return }
+                let commonName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !commonName.isEmpty, commonName.count <= 64,
+                      commonName.rangeOfCharacter(from: .controlCharacters) == nil else {
+                    throw DockError.invalid("请输入 1–64 个字符的证书备注名称。")
+                }
+                guard store.identities.count < 32 else { throw CertificateStoreError.tooMany }
+                request = try await Task.detached(priority: .userInitiated) {
+                    try DevelopmentCertificateRequest(commonName: commonName)
+                }.value
+                pending = PendingDevelopmentCertificate(name: commonName, request: request)
+            }
+            var issued = await Task.detached(priority: .userInitiated) {
+                PendingDevelopmentCertificate.restoreIdentity(request: request, from: certificates)
+            }.value
+            if issued == nil, allowSubmission {
+                try pending.save(issuerID: issuer)
+                pendingDevelopmentName = pending.name
+                let receipt: Resource
+                do {
+                    receipt = try await api.createDevelopmentCertificate(csr: request.pemRepresentation)
+                } catch DockError.api(let status, let code) where [400, 401, 403, 422].contains(status) {
+                    // The response explicitly rejected the request. Keep the
+                    // key for retries on conflicts or an ambiguous response.
+                    try? Vault.remove(key)
+                    throw DockError.api(status, code)
+                }
+                let certificate = if receipt.certificate == nil || !receipt.isActiveDevelopmentCertificate {
+                    try await api.certificate(id: receipt.id)
+                } else { receipt }
+                guard certificate.isActiveDevelopmentCertificate, let der = certificate.certificate else {
+                    throw DockError.invalid("Apple 已返回证书记录，但暂时未能下载有效证书。请查找这次申请。")
+                }
+                issued = try request.makeSigningIdentity(certificateDER: der)
+                teamCertificates = certificates.filter { $0.id != certificate.id } + [certificate]
+            }
+            guard let issued else {
+                throw DockError.invalid("当前团队暂未查到这次申请。可以稍后查找，或确认后重新提交同一申请。")
+            }
+            // If the process stopped between importing and deleting the
+            // pending request, recovery is idempotent.
+            if !store.hasMaterial(identityID: issued.certificateDER.fingerprint) {
+                let material = try await Task.detached(priority: .userInitiated) {
+                    try PendingDevelopmentCertificate.pack(issued)
+                }.value
+                try store.importIdentity(p12: material.pkcs12, password: material.password, name: pending.name, retain: true)
+            }
+            try Vault.remove(key)
+            report("Apple Development 证书已保存到本机证书库，可以为它生成描述文件。")
+        } catch { report(error.localizedDescription) }
+    }
+
+    func registerDevice(_ registration: DeviceRegistration) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let api = try api()
+            let list = try await api.devices()
+            let device: Resource
+            if let existing = try registration.match(in: list) {
+                device = existing
+            } else {
+                do {
+                    let receipt = try await api.registerDevice(name: registration.name, udid: registration.udid)
+                    guard let registered = try registration.match(in: [receipt]) else {
+                        throw DockError.invalid("Apple 返回了不同的设备。请刷新账号资源。")
+                    }
+                    device = registered
+                } catch DockError.api(409, let code) {
+                    guard let existing = try registration.match(in: await api.devices()) else { throw DockError.api(409, code) }
+                    device = existing
+                }
+            }
+            devices = list.filter { $0.isEnabledIOSDevice && $0.id != device.id } + [device]
+            selectedDevice = device.id
+            plan = nil
+            report("设备已登记并选中。")
+        } catch { report(error.localizedDescription) }
+    }
+
     private func report(_ text: String) {
         message = text
         logs.insert(text, at: 0)
@@ -161,10 +276,8 @@ final class DockModel: ObservableObject {
             let api = try api()
             let all = try await api.certificates()
             let allDevices = try await api.devices()
-            devices = allDevices.filter {
-                $0.attributes.status == "ENABLED" && ($0.attributes.platform == "IOS" || ["IPHONE", "IPAD", "IPOD"].contains($0.attributes.deviceClass ?? "")) &&
-                $0.attributes.udid != nil
-            }
+            teamCertificates = all
+            devices = allDevices.filter(\.isEnabledIOSDevice)
             if let localCert {
                 remoteCert = try findCertificate(all, local: localCert)
             }
@@ -272,6 +385,7 @@ final class DockModel: ObservableObject {
             guard let metadata = validatedProfile(resource, data: data, bundle: approved.bundle, cert: cert, device: device, kind: approved.kind) else {
                 throw DockError.invalid("Returned profile did not pass certificate/device/expiry checks. Do not use it.")
             }
+            _ = try ProfileEnvelope.verifiedPropertyList(data)
             try Vault.save(data, name: "lastProfile")
             resultData = data
             result = metadata

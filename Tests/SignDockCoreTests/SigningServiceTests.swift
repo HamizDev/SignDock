@@ -9,6 +9,25 @@ import ZIPFoundation
 /// process. They are not Apple credentials, never touch Keychain, and cannot
 /// authorize installation on an iPhone. Tests prove local signing integrity.
 final class SigningServiceTests: XCTestCase {
+    func testDevelopmentCertificateRequestCanBeRecoveredAndUsedToSign() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let csr = try DevelopmentCertificateRequest(commonName: "SignDock CSR Fixture")
+        let restored = try DevelopmentCertificateRequest(commonName: "SignDock CSR Fixture", privateKeyPKCS8: csr.privateKeyPKCS8)
+        XCTAssertEqual(restored.publicKeyFingerprint, csr.publicKeyFingerprint)
+        XCTAssertEqual(restored.pemRepresentation, csr.pemRepresentation)
+        let certificate = try fixture.issueLocalTestCertificate(restored.pemRepresentation)
+        XCTAssertThrowsError(try restored.makeSigningIdentity(certificateDER: fixture.material.certificate))
+        let identity = try restored.makeSigningIdentity(certificateDER: certificate)
+        let password = UUID().uuidString
+        let p12 = try identity.pkcs12Representation(password: password)
+        let material = SavedIdentity(pkcs12: p12, password: password, certificate: certificate)
+        let mainProfile = try fixture.profile(bundle: Fixture.mainID, developerCertificate: certificate)
+        let extensionProfile = try fixture.profile(bundle: Fixture.extensionID, developerCertificate: certificate)
+        let result = try await SigningService.sign(fixture.request(profiles: [Fixture.mainID: mainProfile,
+            Fixture.extensionID: extensionProfile], identity: material), progress: { _ in })
+        XCTAssertEqual(result.bundle, Fixture.mainID)
+    }
     func testPackagingUsesCanonicalFileURLsAcrossDirectoryAliases() throws {
         let fm = FileManager.default
         let workspace = fm.temporaryDirectory.appendingPathComponent("SignDock-Packaging-Test-" + UUID().uuidString, isDirectory: true)
@@ -248,11 +267,11 @@ private final class Fixture {
     func remove() { try? FileManager.default.removeItem(at: root) }
 
     func profile(bundle: String, expired: Bool = false, devices: [String]? = nil, streamingCMS: Bool = false,
-                 prefix: String = Fixture.team) throws -> Data {
+                 prefix: String = Fixture.team, developerCertificate: Data? = nil) throws -> Data {
         var plist: [String: Any] = ["Name": "Synthetic CI ONLY", "UUID": UUID().uuidString,
             "CreationDate": Date().addingTimeInterval(-3600), "ExpirationDate": Date().addingTimeInterval(expired ? -60 : 3600),
             "TeamIdentifier": [Self.team], "ApplicationIdentifierPrefix": [prefix],
-            "DeveloperCertificates": [material.certificate], "ProvisionsAllDevices": devices == nil,
+            "DeveloperCertificates": [developerCertificate ?? material.certificate], "ProvisionsAllDevices": devices == nil,
             "Entitlements": ["application-identifier": prefix + "." + bundle,
                 "com.apple.developer.team-identifier": Self.team, "get-task-allow": true,
                 "keychain-access-groups": [prefix + ".*"]]]
@@ -264,6 +283,16 @@ private final class Fixture {
                     "-outform", "DER", "-out", output.path, "-nodetach", "-md", "sha256"]
         if streamingCMS { args.append("-stream") }
         try run(args)
+        return try Data(contentsOf: output)
+    }
+
+    func issueLocalTestCertificate(_ pem: String) throws -> Data {
+        let input = root.appendingPathComponent("test-request.csr")
+        let output = root.appendingPathComponent("test-issued.der")
+        try pem.write(to: input, atomically: true, encoding: .utf8)
+        try run(["req", "-in", input.path, "-noout", "-verify"])
+        try run(["x509", "-req", "-in", input.path, "-CA", certificateURL.path, "-CAkey", keyURL.path,
+            "-set_serial", "101", "-days", "1", "-sha256", "-outform", "DER", "-out", output.path])
         return try Data(contentsOf: output)
     }
 

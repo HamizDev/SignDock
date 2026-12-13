@@ -112,15 +112,34 @@ struct DockView: View {
     }
 
     private var filesPage: some View {
-        NavigationStack { IPAFileManagerView(store: state.library) { url in Task { await state.open(url) } } }
+        NavigationStack {
+            IPAFileManagerView(store: state.library,
+                onOpen: { url in Task { await state.open(url) } },
+                onImportPackage: { url in Task { await state.open(url, importing: true) } })
+        }
     }
 
     private var certificatesPage: some View {
-        NavigationStack { CertificatesView(store: certificates, credentials: model.credentials) }
+        NavigationStack {
+            CertificatesView(store: certificates, credentials: model.credentials)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        NavigationLink { developerCenter } label: {
+                            Label("开发者管理", systemImage: "person.crop.rectangle")
+                                .labelStyle(.iconOnly)
+                        }
+                        .accessibilityIdentifier("certificates.developer-center")
+                    }
+                }
+        }
     }
 
     private var sourcesPage: some View {
-        NavigationStack { SourceManagerView(store: state.sources, library: state.library) { url in Task { await state.open(url) } } }
+        NavigationStack {
+            SourceManagerView(store: state.sources, library: state.library,
+                onOpen: { url in Task { await state.open(url) } },
+                onInstall: { url in Task { await state.openForInstall(url) } })
+        }
     }
 
     private var settingsPage: some View { NavigationStack { settings } }
@@ -179,6 +198,11 @@ struct DockView: View {
                 if let selected = certificates.selectedIdentity { LabeledContent("当前本地证书", value: selected.name) }
                 Button("刷新账号资源") { state.syncIdentity(); Task { await model.refresh() } }
                     .dockActionStyle(.secondary).disabled(model.credentials == nil)
+                NavigationLink {
+                    DeviceRegistrationView(model: model)
+                } label: {
+                    Label("登记设备", systemImage: "iphone.gen3")
+                }.disabled(model.credentials == nil)
                 if let cert = model.remoteCert {
                     Label("已精确匹配当前证书", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
                     Text(cert.title)
@@ -204,7 +228,23 @@ struct DockView: View {
                 TextField("com.example.app", text: $model.bundle).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onChange(of: model.bundle) { model.plan = nil }
                 NavigationLink { account } label: { Label("Apple API 账号", systemImage: "person.crop.circle") }
-                NavigationLink { resources } label: { Label("证书匹配与设备", systemImage: "iphone") }
+                Picker("签名证书", selection: Binding(get: { certificates.selectedIdentityID ?? "" }, set: { id in
+                    do { try certificates.selectIdentity(id); state.syncIdentity() }
+                    catch { localError = error.localizedDescription }
+                })) {
+                    if certificates.selectedIdentityID == nil { Text("选择证书").tag("") }
+                    ForEach(certificates.identities) { Text($0.name).tag($0.id) }
+                }
+                Button("读取团队和设备") { state.syncIdentity(); Task { await model.refresh() } }
+                    .disabled(model.credentials == nil)
+                Picker("目标设备", selection: $model.selectedDevice) {
+                    Text("选择设备").tag("")
+                    ForEach(model.devices) { Text($0.title + " · " + String(($0.attributes.udid ?? "").suffix(4))).tag($0.id) }
+                }
+                .onChange(of: model.selectedDevice) { model.plan = nil }
+                NavigationLink { DeviceRegistrationView(model: model) } label: {
+                    Label("登记新设备", systemImage: "plus.circle")
+                }.disabled(model.credentials == nil)
                 Button("预览描述文件操作") { Task { await model.preview() } }
                     .dockActionStyle(.secondary)
                     .disabled(model.busy || model.remoteCert == nil || model.selectedDevice.isEmpty || model.bundle.isEmpty)
@@ -242,11 +282,44 @@ struct DockView: View {
         .disabled(model.busy)
     }
 
+    private var developerCenter: some View {
+        Form {
+            Section {
+                NavigationLink { account } label: {
+                    Label("团队 API 密钥", systemImage: "key")
+                }
+                LabeledContent("钥匙串", value: model.credentials == nil ? "未配置" : "已配置团队密钥")
+            }
+            Section("证书、设备和描述文件") {
+                NavigationLink { DevelopmentCertificateView(model: model, store: certificates) } label: {
+                    Label("申请 Apple Development 证书", systemImage: "checkmark.seal")
+                }
+                NavigationLink { resources } label: { Label("已登记设备与证书", systemImage: "iphone") }
+                NavigationLink { provisioning } label: { Label("注册 App ID 并生成描述文件", systemImage: "doc.badge.gearshape") }
+            }
+            .disabled(model.credentials == nil)
+            if !model.teamCertificates.isEmpty {
+                Section("Apple 团队证书") {
+                    ForEach(model.teamCertificates) { record in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(record.title).font(.headline)
+                            if let type = record.attributes.certificateType { Text(type).font(.caption.monospaced()) }
+                            if let expiry = record.expiry {
+                                Text(expiry, style: .date).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("开发者管理")
+        .accessibilityIdentifier("screen.developer-center")
+    }
+
     private var settings: some View {
         Form {
             Section("账号与安装") {
-                NavigationLink { account } label: { Label("Apple 账号", systemImage: "person.crop.circle") }
-                NavigationLink { resources } label: { Label("账号资源", systemImage: "rectangle.stack") }
+                NavigationLink { developerCenter } label: { Label("开发者管理", systemImage: "person.crop.circle") }
                 NavigationLink { provisioning } label: { Label("自动描述文件", systemImage: "doc.badge.gearshape") }
                 NavigationLink { InstallSettingsView() } label: { Label("HTTPS 安装服务", systemImage: "arrow.down.app") }
                     .accessibilityIdentifier("settings.install-service")

@@ -71,6 +71,7 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>ipa</string>
+					<string>tipa</string>
 				</array>
 				<key>public.mime-type</key>
 				<string>application/octet-stream</string>

@@ -7,13 +7,19 @@ final class SigningWorkspaceModel: ObservableObject {
     @Published private(set) var info: IPAInfo?
     @Published private(set) var source: URL?
     private var sourceItemID: UUID?
-    @Published var name = ""
-    @Published var bundle = ""
-    @Published var version = ""
-    @Published var build = ""
-    @Published var componentOverrides: [String: String] = [:]
-    @Published var profileOverrides: [String: String] = [:]
-    @Published var deviceUDID = ""
+    @Published var name = "" { didSet { draftChanged() } }
+    @Published var bundle = "" { didSet { draftChanged() } }
+    @Published var version = "" { didSet { draftChanged() } }
+    @Published var build = "" { didSet { draftChanged() } }
+    @Published var componentOverrides: [String: String] = [:] { didSet { draftChanged() } }
+    @Published var profileOverrides: [String: String] = [:] { didSet { draftChanged() } }
+    @Published var deviceUDID = "" { didSet { draftChanged() } }
+    @Published var icon: Data? { didSet { draftChanged() } }
+    @Published private(set) var projects = WorkspaceProjects()
+    @Published private(set) var transferProgress: TransferProgress?
+    @Published private(set) var downloading = false
+    @Published private(set) var projectsError: String?
+    @Published var confirmingInstall = false
     @Published private(set) var busy = false
     @Published private(set) var canCancel = false
     @Published private(set) var isAutomating = false
@@ -27,6 +33,20 @@ final class SigningWorkspaceModel: ObservableObject {
     private var automationLease: UUID?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private let activity = SigningActivityController()
+    private let projectsURL: URL
+    private var canSaveProjects = false
+    private var settingDraft = false
+    private var restored = false
+    private var saveTask: Task<Void, Never>?
+    private var download: BoundedDownload?
+
+    init(projectsURL: URL = URL.applicationSupportDirectory.appendingPathComponent("SignDock/workspaces.json")) {
+        self.projectsURL = projectsURL
+        do {
+            projects = try WorkspaceProjects.load(from: projectsURL)
+            canSaveProjects = true
+        } catch { projectsError = error.localizedDescription }
+    }
 
     var mappedComponents: [IPAInfo.Component] {
         guard let info else { return [] }
@@ -39,17 +59,144 @@ final class SigningWorkspaceModel: ObservableObject {
 
     func clearResult() { result = nil; resultInfo = nil }
 
+    private func currentDraft() -> WorkspaceDraft? {
+        guard let info else { return nil }
+        var draft = WorkspaceDraft(info)
+        draft.name = name
+        draft.bundle = bundle
+        draft.version = version
+        draft.build = build
+        draft.componentOverrides = componentOverrides
+        draft.profileOverrides = profileOverrides
+        draft.deviceUDID = deviceUDID
+        draft.icon = icon
+        return draft
+    }
+
+    private func setDraft(_ draft: WorkspaceDraft) {
+        settingDraft = true
+        defer { settingDraft = false }
+        name = draft.name; bundle = draft.bundle
+        version = draft.version; build = draft.build
+        componentOverrides = draft.componentOverrides
+        profileOverrides = draft.profileOverrides
+        deviceUDID = draft.deviceUDID
+        icon = draft.icon
+    }
+
+    private func draftChanged() {
+        guard !settingDraft, projects.currentID != nil else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            self?.flushDraft()
+        }
+    }
+
+    func flushDraft() {
+        saveTask?.cancel()
+        saveTask = nil
+        guard let id = projects.currentID, let draft = currentDraft(),
+              let index = projects.entries.firstIndex(where: { $0.id == id }),
+              projects.entries[index].draft != draft else { return }
+        var next = projects
+        next.entries[index].draft = draft
+        next.entries[index].updatedAt = Date()
+        save(next)
+    }
+
+    private func save(_ next: WorkspaceProjects) {
+        // Keep the live edits available if a write fails so the user can still
+        // sign or export them, and show that the index could not be saved.
+        projects = next
+        guard canSaveProjects else { return }
+        do { try next.save(to: projectsURL); projectsError = nil }
+        catch { projectsError = error.localizedDescription }
+    }
+
+    func restore(library: IPALibraryStore) async {
+        guard !restored else { return }
+        restored = true
+        guard info == nil, let project = projects.entries.first(where: { $0.id == projects.currentID }) else { return }
+        await reopen(project, library: library)
+    }
+
+    func reopen(_ project: WorkspaceProject, library: IPALibraryStore) async {
+        guard let item = library.items.first(where: { $0.id == project.itemID }),
+              let file = try? library.fileURL(for: item) else {
+            message = "找不到这个项目的安装包。可选择新文件更新项目。"
+            return
+        }
+        await open(file, library: library, openingProject: project.id)
+    }
+
+    func resetDraft() {
+        guard !busy, let info else { return }
+        setDraft(WorkspaceDraft(info))
+        clearResult()
+        flushDraft()
+    }
+
+    func removeProject(_ project: WorkspaceProject) {
+        guard !busy else { return }
+        var next = projects
+        next.entries.removeAll { $0.id == project.id }
+        if next.currentID == project.id {
+            next.currentID = nil
+            info = nil
+            source = nil
+            sourceItemID = nil
+            clearResult()
+        }
+        save(next)
+    }
+
+    func downloadIPA(_ url: URL, library: IPALibraryStore, updateProject: UUID? = nil) async {
+        guard !busy, automationLease == nil else { return }
+        busy = true; downloading = true; message = ""
+        transferProgress = .init(received: 0, expected: nil)
+        let transfer = BoundedDownload(limit: LibraryPolicy.maximumIPABytes) { [weak self] update in
+            Task { @MainActor in
+                guard let self, self.downloading else { return }
+                self.transferProgress = update
+            }
+        }
+        download = transfer
+        defer { download = nil; downloading = false; transferProgress = nil; busy = false }
+        do {
+            let local = try await transfer.fetch(url)
+            defer { try? FileManager.default.removeItem(at: local) }
+            downloading = false
+            busy = false
+            await open(local, library: library, importing: true, updateProject: updateProject)
+        } catch is CancellationError { message = "下载已取消。" }
+        catch { message = error.localizedDescription }
+    }
+
+    func cancelDownload() { download?.cancel() }
+
     @discardableResult
-    func open(_ url: URL, library: IPALibraryStore, importing: Bool = false, lease: UUID? = nil) async -> Bool {
+    func open(_ url: URL, library: IPALibraryStore, importing: Bool = false, lease: UUID? = nil,
+              openingProject: UUID? = nil, updateProject: UUID? = nil) async -> Bool {
         guard !busy, automationLease == nil || automationLease == lease else { message = "请等待当前任务结束。"; return false }
+        confirmingInstall = false
         busy = true; message = ""; progress = 0
         phase = importing ? "正在导入并检查 IPA" : "正在读取 IPA"
         defer { busy = false }
         do {
+            flushDraft()
+            let updating = projects.entries.first { $0.id == updateProject }
+            guard updateProject == nil || updating != nil else { throw DockError.invalid("找不到要更新的项目。") }
+            let oldInfo: IPAInfo?
+            if let updating, updating.id == projects.currentID { oldInfo = info }
+            else if let updating, let item = library.items.first(where: { $0.id == updating.itemID }),
+                    let url = try? library.fileURL(for: item) {
+                oldInfo = try? await Task.detached(priority: .userInitiated) { try IPAEditor.inspect(url) }.value
+            } else { oldInfo = nil }
             let local: URL
             let itemID: UUID?
             if importing {
-                let item = try await library.importIPA(at: url)
+                let item = try await library.importIPA(at: url, expectedBundleID: updating?.originalBundle)
                 local = try library.fileURL(for: item)
                 itemID = item.id
             } else {
@@ -59,9 +206,38 @@ final class SigningWorkspaceModel: ObservableObject {
             let reader = Task.detached(priority: .userInitiated) { try IPAEditor.inspect(local) }
             let read = try await withTaskCancellationHandler(operation: { try await reader.value }, onCancel: { reader.cancel() })
             try Task.checkCancellation()
+            var draft = WorkspaceDraft(read)
+            var next = projects
+            if let itemID {
+                let index = next.entries.firstIndex {
+                    if let updateProject { return $0.id == updateProject }
+                    if let openingProject { return $0.id == openingProject }
+                    return $0.itemID == itemID
+                }
+                if let index {
+                    let existing = next.entries[index]
+                    draft = existing.draft
+                    if updating != nil {
+                        if let oldInfo { draft = draft.updating(from: oldInfo, to: read) }
+                        else {
+                            draft.version = read.version
+                            draft.build = read.build
+                            draft.componentOverrides = [:]
+                        }
+                        next.entries[index].itemID = itemID
+                        next.entries[index].draft = draft
+                    }
+                    next.entries[index].updatedAt = Date()
+                    next.currentID = existing.id
+                } else {
+                    let project = WorkspaceProject(itemID: itemID, info: read, draft: draft)
+                    next.entries.insert(project, at: 0)
+                    next.currentID = project.id
+                }
+            } else { next.currentID = nil }
             source = local; sourceItemID = itemID; info = read
-            name = read.name; bundle = read.bundle; version = read.version; build = read.build
-            componentOverrides = [:]; profileOverrides = [:]
+            setDraft(draft)
+            save(next)
             clearResult(); progress = 0; phase = ""
             return true
         } catch { message = error.localizedDescription; return false }
@@ -99,7 +275,7 @@ final class SigningWorkspaceModel: ObservableObject {
         let profiles = try certificates.profileData(for: targets.map(\.bundle), identityID: identityID,
                                                    overrides: profileOverrides, deviceUDID: udid.isEmpty ? nil : udid)
         let editedName = name, editedBundle = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let editedVersion = version, editedBuild = build
+        let editedVersion = version, editedBuild = build, editedIcon = icon
         let mapping = Dictionary(uniqueKeysWithValues: targets.dropFirst().map { ($0.path, $0.bundle) })
         let jobID = UUID()
         let progressGate = SigningProgressGate()
@@ -121,7 +297,7 @@ final class SigningWorkspaceModel: ObservableObject {
             let output = directory.appendingPathComponent("Signed.ipa")
             let editor = Task.detached(priority: .userInitiated) {
                 try IPAEditor.edit(source, output: prepared, bundle: editedBundle, name: editedName,
-                                   version: editedVersion, build: editedBuild, componentBundles: mapping)
+                                   version: editedVersion, build: editedBuild, componentBundles: mapping, icon: editedIcon)
             }
             _ = try await withTaskCancellationHandler(operation: { try await editor.value }, onCancel: { editor.cancel() })
             try Task.checkCancellation()
@@ -162,14 +338,14 @@ final class SigningWorkspaceModel: ObservableObject {
     func exportEdited(library: IPALibraryStore) async {
         guard !busy, automationLease == nil, source != nil else { return }
         let target = FileManager.default.temporaryDirectory.appendingPathComponent("Requires-Resigning-" + UUID().uuidString + ".ipa")
-        let n = name, b = bundle.trimmingCharacters(in: .whitespacesAndNewlines), v = version, k = build
+        let n = name, b = bundle.trimmingCharacters(in: .whitespacesAndNewlines), v = version, k = build, editedIcon = icon
         let mapping = Dictionary(uniqueKeysWithValues: mappedComponents.dropFirst().map { ($0.path, $0.bundle) })
         busy = true; clearResult(); message = ""; progress = 0; phase = "正在保存编辑后的 IPA"
         defer { busy = false; try? FileManager.default.removeItem(at: target) }
         do {
             let source = try sourceFile(library: library)
             let editor = Task.detached(priority: .userInitiated) {
-                try IPAEditor.edit(source, output: target, bundle: b, name: n, version: v, build: k, componentBundles: mapping)
+                try IPAEditor.edit(source, output: target, bundle: b, name: n, version: v, build: k, componentBundles: mapping, icon: editedIcon)
             }
             let outputInfo = try await withTaskCancellationHandler(operation: { try await editor.value }, onCancel: { editor.cancel() })
             try Task.checkCancellation()

@@ -165,17 +165,22 @@ final class IPALibraryStore: ObservableObject {
             let manager = FileManager.default
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-            let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-            guard values.isRegularFile == true, values.isSymbolicLink != true,
-                  let size = values.fileSize, size > 0, Int64(size) <= LibraryPolicy.maximumIPABytes else {
-                throw DockError.invalid(String(localized: "Select a regular IPA file no larger than 2 GB.", table: "Library"))
-            }
+            let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard values.isSymbolicLink != true else { throw DockError.invalid("请选择原始文件或 .app 文件夹。") }
             let staging = root.appendingPathComponent(".import-" + id.uuidString, isDirectory: true)
             try manager.createDirectory(at: staging, withIntermediateDirectories: false)
             defer { try? manager.removeItem(at: staging) }
             let temporaryIPA = staging.appendingPathComponent("Import.ipa")
             try Task.checkCancellation()
-            try manager.copyItem(at: source, to: temporaryIPA)
+            if values.isDirectory == true {
+                try IPAEditor.packageAppFolder(source, output: temporaryIPA)
+            } else {
+                guard values.isRegularFile == true,
+                      let size = values.fileSize, size > 0, Int64(size) <= LibraryPolicy.maximumIPABytes else {
+                    throw DockError.invalid(String(localized: "Select a regular IPA file no larger than 2 GB.", table: "Library"))
+                }
+                try manager.copyItem(at: source, to: temporaryIPA)
+            }
             try Task.checkCancellation()
             // Inspect the copy, so a file-provider change cannot change metadata
             // between validation and persistence.

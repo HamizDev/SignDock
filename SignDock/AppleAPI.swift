@@ -1,7 +1,7 @@
 import Foundation
 
-struct Resource: Decodable, Identifiable {
-    struct Attributes: Decodable {
+struct Resource: Decodable, Identifiable, Sendable {
+    struct Attributes: Decodable, Sendable {
         let name: String?
         let identifier: String?
         let platform: String?
@@ -24,6 +24,14 @@ struct Resource: Decodable, Identifiable {
     var title: String { attributes.displayName ?? attributes.name ?? attributes.identifier ?? id }
     var certificate: Data? { attributes.certificateContent.flatMap { Data(base64Encoded: $0) } }
     var profile: Data? { attributes.profileContent.flatMap { Data(base64Encoded: $0) } }
+    var isActiveDevelopmentCertificate: Bool {
+        type == "certificates" && ["DEVELOPMENT", "IOS_DEVELOPMENT"].contains(attributes.certificateType ?? "") &&
+        attributes.activated != false && (expiry ?? .distantPast) > Date()
+    }
+    var isEnabledIOSDevice: Bool {
+        attributes.status == "ENABLED" && attributes.udid != nil &&
+        (attributes.platform == "IOS" || ["IPHONE", "IPAD", "IPOD"].contains(attributes.deviceClass ?? ""))
+    }
     var expiry: Date? {
         guard let date = attributes.expirationDate else { return nil }
         let f = ISO8601DateFormatter()
@@ -43,7 +51,7 @@ private struct APIErrors: Decodable {
     let errors: [Item]
 }
 
-enum ProvisionKind: String, CaseIterable, Identifiable {
+enum ProvisionKind: String, CaseIterable, Identifiable, Sendable {
     case development = "IOS_APP_DEVELOPMENT"
     case adhoc = "IOS_APP_ADHOC"
     var id: String { rawValue }
@@ -69,11 +77,11 @@ final class AppleAPI {
     private let credentials: TeamCredentials
     private let session: URLSession
     private let host = "api.appstoreconnect.apple.com"
-    init(credentials: TeamCredentials) {
+    init(credentials: TeamCredentials, configuration: URLSessionConfiguration = .ephemeral) {
         self.credentials = credentials
-        let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
@@ -136,8 +144,24 @@ final class AppleAPI {
         try await list("certificates", query: [.init(name: "fields[certificates]", value: "name,displayName,certificateType,certificateContent,expirationDate,activated")])
     }
 
+    func createDevelopmentCertificate(csr: String) async throws -> Resource {
+        let body: [String: Any] = ["data": ["type": "certificates",
+            "attributes": ["certificateType": "DEVELOPMENT", "csrContent": csr]]]
+        return try await request(Envelope<Resource>.self, url: endpoint("certificates"), body: body).data
+    }
+
+    func certificate(id: String) async throws -> Resource {
+        try await request(Envelope<Resource>.self, url: endpoint("certificates/\(id)")).data
+    }
+
     func devices() async throws -> [Resource] {
         try await list("devices", query: [.init(name: "fields[devices]", value: "name,platform,udid,status,deviceClass")])
+    }
+
+    func registerDevice(name: String, udid: String) async throws -> Resource {
+        let body: [String: Any] = ["data": ["type": "devices",
+            "attributes": ["name": name, "udid": udid, "platform": "IOS"]]]
+        return try await request(Envelope<Resource>.self, url: endpoint("devices"), body: body).data
     }
 
     func bundle(identifier: String) async throws -> Resource? {

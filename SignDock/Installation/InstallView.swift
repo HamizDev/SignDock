@@ -4,12 +4,14 @@ struct InstallView: View {
     let file: URL
     let info: IPAInfo
     let hash: String
+    var promptToInstall = false
     @State private var configuration: InstallConfiguration?
     @State private var ticket: InstallTicket?
     @State private var operation: Task<Void, Never>?
     @State private var message = ""
     @State private var confirming = false
     @State private var showSettings = false
+    @State private var askedToUpload = false
 
     var body: some View {
         Form {
@@ -60,14 +62,7 @@ struct InstallView: View {
                             .accessibilityIdentifier("install.cancel-upload")
                         }
                         if let ticket {
-                            Button {
-                                guard let url = ticket.installationURL, ticket.expiresAt > Date() else {
-                                    message = "安装链接已过期，请重新上传。"; return
-                                }
-                                UIApplication.shared.open(url) { accepted in
-                                    message = accepted ? "已交给系统安装，请回到桌面查看进度。" : "系统未接受安装请求。可导出 IPA，用已有安装工具安装。"
-                                }
-                            } label: {
+                            Button { openInstaller(ticket) } label: {
                                 Label("交给 iOS 安装", systemImage: "arrow.down.app")
                                     .frame(maxWidth: .infinity)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -99,7 +94,13 @@ struct InstallView: View {
         }
         .navigationTitle("安装")
         .accessibilityIdentifier("screen.install")
-        .task { reload() }
+        .task {
+            reload()
+            if promptToInstall, configuration != nil, !askedToUpload {
+                askedToUpload = true
+                confirming = true
+            }
+        }
         .sheet(isPresented: $showSettings, onDismiss: reload) {
             NavigationStack { InstallSettingsView(showsCloseButton: true) }
                 .dockSheetPresentation()
@@ -129,9 +130,20 @@ struct InstallView: View {
                     message = "安装服务配置已更改。原服务上的包会按有效期清理。"; return
                 }
                 ticket = next
+                if promptToInstall { openInstaller(next) }
             }
             catch is CancellationError { message = "上传已取消；已完成的服务器文件会按有效期清理。" }
             catch { message = error.localizedDescription }
+        }
+    }
+
+    private func openInstaller(_ ticket: InstallTicket) {
+        guard let url = ticket.installationURL, ticket.expiresAt > Date() else {
+            message = "安装链接已过期，请重新上传。"
+            return
+        }
+        UIApplication.shared.open(url) { accepted in
+            message = accepted ? "已交给系统安装，请回到桌面查看进度。" : "系统未接受安装请求，可从本页导出 IPA。"
         }
     }
     private func remove() {

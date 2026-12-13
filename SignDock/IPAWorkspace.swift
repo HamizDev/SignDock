@@ -89,6 +89,45 @@ enum IPAEditor {
         return try inspectArchive(Archive(url: url, accessMode: .read), filename: url.lastPathComponent, size: Int64(size))
     }
 
+    /// Copy a user-selected iOS .app directory into a new IPA archive without
+    /// following links or writing into the bundle.
+    static func packageAppFolder(_ root: URL, output: URL) throws {
+        let fm = FileManager.default
+        let rootInfo = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        let appName = root.lastPathComponent
+        guard rootInfo.isDirectory == true, rootInfo.isSymbolicLink != true, appName.hasSuffix(".app"),
+              !appName.contains("\\"), !appName.contains("\0") else {
+            throw DockError.invalid("请选择解包后的 iOS .app 文件夹。")
+        }
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]
+        var walkError: Error?
+        guard let files = fm.enumerator(at: canonicalRoot, includingPropertiesForKeys: Array(keys),
+            errorHandler: { _, error in walkError = error; return false }) else {
+            throw DockError.invalid("无法读取 .app 文件夹。")
+        }
+        let base = canonicalRoot.pathComponents
+        let archive = try Archive(url: output, accessMode: .create)
+        var total = 0
+        var seen = Set<String>()
+        for case let file as URL in files {
+            try Task.checkCancellation()
+            let info = try file.resourceValues(forKeys: keys)
+            let parts = file.standardizedFileURL.pathComponents
+            guard parts.starts(with: base), parts.count > base.count, info.isSymbolicLink != true,
+                  info.isDirectory == true || info.isRegularFile == true else { throw DockError.invalid(".app 包含不受支持的文件。") }
+            let entry = "Payload/" + appName + "/" + parts.dropFirst(base.count).joined(separator: "/")
+            let size = info.isRegularFile == true ? info.fileSize ?? limit + 1 : 0
+            guard seen.count < 150_000, entry.utf8.count <= 2048, !entry.contains("\\"),
+                  seen.insert(entry.precomposedStringWithCanonicalMapping.lowercased()).inserted,
+                  size >= 0, size <= limit - total else { throw DockError.invalid(".app 包的文件数、路径或大小超出限制。") }
+            total += size
+            try archive.addEntry(with: entry, fileURL: file, compressionMethod: .deflate)
+        }
+        if let walkError { throw walkError }
+        _ = try inspect(output)
+    }
+
     static func importIPA(_ url: URL, into directory: URL) throws -> (URL, IPAInfo) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -123,7 +162,8 @@ enum IPAEditor {
     }
 
     static func edit(_ source: URL, output: URL, bundle: String, name: String,
-                     version: String, build: String, componentBundles: [String: String] = [:]) throws -> IPAInfo {
+                     version: String, build: String, componentBundles: [String: String] = [:],
+                     icon: Data? = nil) throws -> IPAInfo {
         let info = try inspect(source)
         guard validBundle(bundle), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               name.count <= 128, version.range(of: "^[0-9]+(\\.[0-9]+){0,2}$", options: .regularExpression) != nil,
@@ -144,6 +184,7 @@ enum IPAEditor {
         try FileManager.default.copyItem(at: source, to: output)
         do {
             let archive = try Archive(url: output, accessMode: .update)
+            let iconName = "SignDockIcon-" + UUID().uuidString
             for (index, component) in info.components.enumerated() {
                 try Task.checkCancellation()
                 var plist = try read(archive, path: component.path)
@@ -155,14 +196,19 @@ enum IPAEditor {
                 if index == 0 {
                     plist["CFBundleDisplayName"] = name
                     plist["CFBundleName"] = name
+                    if let icon {
+                        let directory = (component.path as NSString).deletingLastPathComponent
+                        for variant in IPAIcon.variants {
+                            let png = try IPAIcon.render(icon, pixels: variant.pixels)
+                            try add(png, to: archive, path: directory + "/" + iconName + variant.suffix)
+                        }
+                        IPAIcon.updatePlist(&plist, icon: iconName)
+                    }
                 }
                 let bytes = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
                 guard let entry = archive[component.path] else { throw DockError.invalid("Missing component.") }
                 try archive.remove(entry)
-                try archive.addEntry(with: component.path, type: .file, uncompressedSize: Int64(bytes.count), compressionMethod: .deflate) { position, size in
-                    let start = Int(position)
-                    return bytes.subdata(in: start..<min(start + size, bytes.count))
-                }
+                try add(bytes, to: archive, path: component.path)
             }
         } catch {
             try? FileManager.default.removeItem(at: output)
@@ -179,6 +225,13 @@ enum IPAEditor {
         } catch {
             try? FileManager.default.removeItem(at: output)
             throw error
+        }
+    }
+
+    private static func add(_ bytes: Data, to archive: Archive, path: String) throws {
+        try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(bytes.count), compressionMethod: .deflate) { position, size in
+            let start = Int(position)
+            return bytes.subdata(in: start..<min(start + size, bytes.count))
         }
     }
 }
