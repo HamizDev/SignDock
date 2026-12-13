@@ -15,10 +15,10 @@
     };
     "942FC361088DF51671976E14" = {
       "isa" = "XCRemoteSwiftPackageReference";
-      "repositoryURL" = "https://github.com/facebook/zstd.git";
+      "repositoryURL" = "https://github.com/meta/zstd.git";
       "requirement" = {
         "kind" = "exactVersion";
-        "version" = "1.5.7";
+        "version" = "1.6.0";
       };
     };
     "BFCCB09745F5EC8611188247" = {

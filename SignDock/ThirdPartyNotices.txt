@@ -17,7 +17,7 @@ The seven remote dependencies listed below are pinned to the recorded sources, v
 | Swift Log | 1.15.1 | `9c6fb14227f55d8f711ce3847dc2f419fb0ecacb` | Apache-2.0; signing diagnostics | https://github.com/apple/swift-log |
 | Swift System | 1.8.1 | `869129b7bf4ecc57b97d0193ad29690ca2134750` | Apache-2.0 with Swift Runtime Library Exception | https://github.com/apple/swift-system |
 | Swift Zip Archive | 0.8.1-rork.4 | `8e1b462cee9875e8a4ef991df1a43ba884cc70bb` | Apache-2.0; RorkSign archive dependency | https://github.com/rorkai/swift-zip-archive |
-| Zstandard | 1.5.7 | `f8745da6ff1ad1e7bab384bd1f9d742439278e99` | BSD-3-Clause; DEB payload decompression | https://github.com/facebook/zstd |
+| Zstandard | 1.6.0 | `916e8e70b33317d469a41ee837e47317807815c8` | BSD-3-Clause; DEB payload decompression | https://github.com/meta/zstd |
 
 ## Bundled components
 
@@ -1712,7 +1712,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## Zstandard 1.5.7 — BSD License
+## Zstandard 1.6.0 — BSD License
 
 BSD License
 

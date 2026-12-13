@@ -61,7 +61,7 @@ def dependency(name, target):
     return obj('dependency:'+name, isa='PBXTargetDependency', target=target, targetProxy=proxy)
 
 zip_package=obj('package:zip',isa='XCRemoteSwiftPackageReference',repositoryURL='https://github.com/weichsel/ZIPFoundation.git',requirement={'kind':'exactVersion','version':'0.9.20'})
-zstd_package=obj('package:zstd',isa='XCRemoteSwiftPackageReference',repositoryURL='https://github.com/facebook/zstd.git',requirement={'kind':'exactVersion','version':'1.5.7'})
+zstd_package=obj('package:zstd',isa='XCRemoteSwiftPackageReference',repositoryURL='https://github.com/meta/zstd.git',requirement={'kind':'exactVersion','version':'1.6.0'})
 rork_package=obj('package:rork',isa='XCLocalSwiftPackageReference',relativePath='Vendor/rork-sign')
 zip_product=obj('product:ZIPFoundation',isa='XCSwiftPackageProductDependency',package=zip_package,productName='ZIPFoundation')
 zstd_product=obj('product:libzstd',isa='XCSwiftPackageProductDependency',package=zstd_package,productName='libzstd')

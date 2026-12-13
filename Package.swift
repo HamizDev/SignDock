@@ -8,7 +8,7 @@ let package = Package(
     products: [.library(name: "SignDockCore", targets: ["SignDockCore"])],
     dependencies: [
         .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20"),
-        .package(url: "https://github.com/facebook/zstd.git", exact: "1.5.7"),
+        .package(url: "https://github.com/meta/zstd.git", exact: "1.6.0"),
         .package(path: "Vendor/rork-sign")
     ],
     targets: [

@@ -41,7 +41,7 @@ enum SigningLibraries {
             guard plugin.checksum == library.sha256 else {
                 throw DockError.invalid("\(name) 的内容已变化，请重新导入。")
             }
-            if let identifier = plugin.identifier, componentIDs.contains(identifier) {
+            if plugin.kind == .framework, let identifier = plugin.identifier, componentIDs.contains(identifier) {
                 throw DockError.invalid("\(name) 的 Bundle ID 与应用组件冲突。")
             }
             let bundle = executable.deletingLastPathComponent()

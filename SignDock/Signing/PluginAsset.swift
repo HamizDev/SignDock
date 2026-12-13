@@ -43,7 +43,8 @@ struct PluginAsset {
         let executable = metadata["CFBundleExecutable"] as? String
         let identifier = (metadata["CFBundleIdentifier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         if kind == .framework {
-            guard let executable, Self.safeName(executable), files.contains(where: { $0.path == executable }),
+            guard let executable, Self.safeName(executable), executable == executable.trimmingCharacters(in: .whitespacesAndNewlines),
+                  files.contains(where: { $0.path == executable }),
                   let identifier, !identifier.isEmpty, metadata["CFBundlePackageType"] as? String == "FMWK" else {
                 throw DockError.invalid("\(file.lastPathComponent) 需要有效的 iOS Framework Info.plist 和可执行文件。")
             }
@@ -72,7 +73,6 @@ struct PluginAsset {
 
     static func safeName(_ name: String) -> Bool {
         !name.isEmpty && name.utf8.count <= 180 && !name.hasPrefix(".") &&
-        name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
         !name.contains("/") && !name.contains("\\") && name.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
@@ -88,9 +88,11 @@ struct PluginAsset {
         guard rootValues.isDirectory == true, rootValues.isSymbolicLink != true else {
             throw DockError.invalid("请选择实际的 Framework 或资源 Bundle 目录。")
         }
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let rootComponents = canonicalRoot.pathComponents
         let manager = FileManager.default
         var enumerationError: Error?
-        guard let entries = manager.enumerator(at: root, includingPropertiesForKeys: Array(keys),
+        guard let entries = manager.enumerator(at: canonicalRoot, includingPropertiesForKeys: Array(keys),
                                                 errorHandler: { _, error in enumerationError = error; return false }) else {
             throw DockError.invalid("无法读取插件目录。")
         }
@@ -99,9 +101,11 @@ struct PluginAsset {
         var total = 0
         for case let url as URL in entries {
             try Task.checkCancellation()
-            let path = url.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
             let values = try url.resourceValues(forKeys: keys)
-            guard entries.level <= 24, !path.isEmpty, path.utf8.count <= 1024, !path.contains("\\"),
+            let components = url.standardizedFileURL.pathComponents
+            let path = components.dropFirst(rootComponents.count).joined(separator: "/")
+            guard components.starts(with: rootComponents), entries.level <= 24, !path.isEmpty,
+                  path.utf8.count <= 1024, !path.contains("\\"),
                   path.rangeOfCharacter(from: .controlCharacters) == nil, names.count < 4096,
                   names.insert(path.precomposedStringWithCanonicalMapping.lowercased()).inserted,
                   values.isSymbolicLink != true else {
