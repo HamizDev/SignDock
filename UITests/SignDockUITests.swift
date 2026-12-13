@@ -164,8 +164,13 @@ final class SignDockUITests: XCTestCase {
         XCTAssertTrue(enabled.waitForExistence(timeout: 5))
         XCTAssertEqual(enabled.value as? String, "1")
         capture("project-plugins", in: app)
-        tap(enabled)
-        XCTAssertEqual(enabled.value as? String, "0")
+        // SwiftUI exposes the full labeled row as a switch. Hit its trailing
+        // control; the row's center only lands on the label on iOS 27.2.
+        let offset = min(44, enabled.frame.width / 2)
+        enabled.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -offset, dy: 0)).tap()
+        XCTAssertTrue(waitFor(enabled, matching: "value == '0' OR value == 0"))
+        capture("project-plugins-disabled", in: app)
     }
 
     @MainActor
