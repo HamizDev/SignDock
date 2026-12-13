@@ -1,0 +1,17 @@
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.p8
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.ipa
+.env
+.build/
+__pycache__/
+*.pyc
+artifacts/
+.env.*
+.DS_Store

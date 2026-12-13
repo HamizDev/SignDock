@@ -1,0 +1,6 @@
+{$SIGNDOCK_DOMAIN} {
+    request_body {
+        max_size 2GB
+    }
+    reverse_proxy relay:8080
+}
